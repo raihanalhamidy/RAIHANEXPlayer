@@ -14,13 +14,16 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,11 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,8 +72,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -78,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,39 +98,54 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.data.DecoderMode
 import com.example.core.player.PlayerStatus
 import com.example.core.player.formatDurationSeconds
+import com.example.core.theme.JetBrainsMonoFamily
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.TimecodeTextStyle
 import kotlinx.coroutines.delay
+
+private const val HOLD_SPEED_DELAY_MS = 280L
+private const val BOOST_SPEED = 2.0
+private const val NORMAL_SPEED = 1.0
 
 @Composable
 fun PlayerScreen(
     mediaUri: Uri,
     mediaTitle: String,
+    seekStepSeconds: Int,
+    defaultDecoderMode: DecoderMode,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RaihanexTheme.colors
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var trackSheetVisible by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubProgress by remember { mutableFloatStateOf(0f) }
+    var isSpeedBoosted by remember { mutableStateOf(false) }
 
     val exitPlayer: () -> Unit = {
+        if (isSpeedBoosted) {
+            isSpeedBoosted = false
+            viewModel.setPlaybackSpeed(NORMAL_SPEED)
+        }
         viewModel.stopAndRelease()
         onBack()
     }
 
-    BackHandler(onBack = exitPlayer)
+    BackHandler(enabled = !trackSheetVisible, onBack = exitPlayer)
 
-    // Load selected media when screen opens
+    // Load selected media with default decoder mode from DataStore
     LaunchedEffect(mediaUri) {
-        viewModel.openMedia(mediaUri, mediaTitle)
+        viewModel.openMedia(mediaUri, mediaTitle, defaultDecoderMode)
     }
 
     // Lock fullscreen landscape orientation, keep screen awake, and hide system bars
@@ -141,16 +164,21 @@ fun PlayerScreen(
         insetsController?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
+            viewModel.setPlaybackSpeed(NORMAL_SPEED)
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = previousOrientation
         }
     }
 
-    // Pause automatically when app moves to background
+    // Pause & reset speed automatically when app moves to background
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
+                if (isSpeedBoosted) {
+                    isSpeedBoosted = false
+                    viewModel.setPlaybackSpeed(NORMAL_SPEED)
+                }
                 viewModel.pause()
             }
         }
@@ -161,8 +189,21 @@ fun PlayerScreen(
     }
 
     // Auto-hide controls while playing
-    LaunchedEffect(controlsVisible, playerState.isPlaying, isScrubbing, playerState.status) {
-        if (controlsVisible && playerState.isPlaying && !isScrubbing && playerState.status is PlayerStatus.Ready) {
+    LaunchedEffect(
+        controlsVisible,
+        playerState.isPlaying,
+        isScrubbing,
+        trackSheetVisible,
+        isSpeedBoosted,
+        playerState.status,
+    ) {
+        if (controlsVisible &&
+            playerState.isPlaying &&
+            !isScrubbing &&
+            !trackSheetVisible &&
+            !isSpeedBoosted &&
+            playerState.status is PlayerStatus.Ready
+        ) {
             delay(4000L)
             controlsVisible = false
         }
@@ -174,20 +215,15 @@ fun PlayerScreen(
     } else {
         playerState.positionSeconds
     }
+    val errorState = playerState.status as? PlayerStatus.Error
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                controlsVisible = !controlsVisible
-            }
             .testTag("player_root_surface"),
     ) {
-        // libmpv rendering surface
+        // 1. libmpv rendering surface
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -219,9 +255,76 @@ fun PlayerScreen(
             },
         )
 
-        // Buffering indicator (centered when controls hidden or loading)
+        // 2. Tap & Hold-to-Speed (2.0x) gesture layer below buttons/seekbar.
+        // Uses requireUnconsumed = true and checks change.isConsumed so it never conflicts
+        // with the seekbar or control buttons.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(errorState, trackSheetVisible) {
+                    if (errorState != null || trackSheetVisible) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = true,
+                            pass = PointerEventPass.Main,
+                        )
+                        if (down.isConsumed) return@awaitEachGesture
+
+                        val touchSlop = viewConfiguration.touchSlop
+                        val isSideZone = down.position.x <= size.width * 0.44f ||
+                            down.position.x >= size.width * 0.56f
+
+                        val earlyOutcome = withTimeoutOrNull(HOLD_SPEED_DELAY_MS) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: return@withTimeoutOrNull "cancelled"
+                                if (change.isConsumed) return@withTimeoutOrNull "consumed"
+                                if (!change.pressed) return@withTimeoutOrNull "tap"
+                                if ((change.position - down.position).getDistance() > touchSlop) {
+                                    return@withTimeoutOrNull "moved"
+                                }
+                            }
+                        }
+
+                        if (earlyOutcome == null) {
+                            // Finger remained down unconsumed for >= 280ms
+                            if (isSideZone) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                isSpeedBoosted = true
+                                viewModel.setPlaybackSpeed(BOOST_SPEED)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (change.isConsumed) break
+                                        change.consume()
+                                        if (!change.pressed) break
+                                    }
+                                } finally {
+                                    isSpeedBoosted = false
+                                    viewModel.setPlaybackSpeed(NORMAL_SPEED)
+                                }
+                            } else {
+                                // Drain pointer release cleanly without toggling speed
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    if (!change.pressed) break
+                                }
+                            }
+                        } else if (earlyOutcome == "tap") {
+                            controlsVisible = !controlsVisible
+                        }
+                    }
+                },
+        )
+
+        // 3. Buffering indicator
         if ((playerState.isBuffering || playerState.status is PlayerStatus.Loading) &&
-            playerState.status !is PlayerStatus.Error
+            errorState == null
         ) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
@@ -243,8 +346,7 @@ fun PlayerScreen(
             }
         }
 
-        // Error overlay
-        val errorState = playerState.status as? PlayerStatus.Error
+        // 4. Error overlay
         if (errorState != null) {
             PlayerErrorOverlay(
                 message = errorState.message,
@@ -253,9 +355,9 @@ fun PlayerScreen(
             )
         }
 
-        // Interactive overlay controls
+        // 5. Interactive overlay controls
         AnimatedVisibility(
-            visible = controlsVisible && errorState == null,
+            visible = controlsVisible && errorState == null && !trackSheetVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -266,15 +368,15 @@ fun PlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.78f),
-                            0.28f to Color.Black.copy(alpha = 0.25f),
-                            0.72f to Color.Black.copy(alpha = 0.25f),
+                            0.28f to Color.Black.copy(alpha = 0.22f),
+                            0.72f to Color.Black.copy(alpha = 0.22f),
                             1f to Color.Black.copy(alpha = 0.86f),
                         ),
                     )
                     .displayCutoutPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                // Top Bar
+                // Top Bar: Back, Title, Resolution, Quick HW/SW Toggle, Audio/Subtitle Picker
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -306,61 +408,97 @@ fun PlayerScreen(
                     playerState.resolutionLabel?.let { res ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = colors.surfaceHigh.copy(alpha = 0.8f),
+                            color = colors.surfaceHigh.copy(alpha = 0.82f),
                             border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.6f)),
                         ) {
                             Text(
                                 text = res,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.textPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             )
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = colors.primaryMuted.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                    // Quick HW / SW Decoder Toggle pill (>= 48.dp touch target)
+                    Box(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clickable {
+                                viewModel.toggleDecoderMode()
+                                controlsVisible = true
+                            }
+                            .testTag("player_decoder_toggle_button"),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "hwdec=${playerState.activeHwdec}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                colors.primaryMuted.copy(alpha = 0.92f)
+                            } else {
+                                colors.surfaceHigh.copy(alpha = 0.92f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                    colors.primary.copy(alpha = 0.7f)
+                                } else {
+                                    colors.warning.copy(alpha = 0.8f)
+                                },
+                            ),
+                        ) {
+                            Text(
+                                text = playerState.decoderMode.shortBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                    colors.textPrimary
+                                } else {
+                                    colors.warning
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    // Audio & Subtitle track picker button (>= 48.dp touch target)
+                    IconButton(
+                        onClick = {
+                            viewModel.refreshTracks()
+                            trackSheetVisible = true
+                        },
+                        modifier = Modifier.testTag("player_tracks_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Subtitles,
+                            contentDescription = stringResource(R.string.player_tracks_button),
+                            tint = if (playerState.selectedSubtitleTrackId != null) {
+                                colors.primary
+                            } else {
+                                colors.textPrimary
+                            },
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
 
-                // Center Playback Controls (-10s, Play/Pause, +10s)
+                // Center Playback Controls (-Xs, Play/Pause, +Xs) driven by DataStore seekStepSeconds
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
                 ) {
-                    // Rewind -10s
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                viewModel.seekBy(-10.0)
-                                controlsVisible = true
-                            }
-                            .testTag("player_rewind_10_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Replay10,
-                                contentDescription = stringResource(R.string.action_rewind_10),
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
+                    DynamicSeekButton(
+                        isForward = false,
+                        seconds = seekStepSeconds,
+                        onClick = {
+                            viewModel.seekBy(-seekStepSeconds.toDouble())
+                            controlsVisible = true
+                        },
+                        testTag = "player_rewind_button",
+                    )
 
                     // Primary Play / Pause / Replay button
                     Surface(
@@ -394,29 +532,15 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Forward +10s
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                viewModel.seekBy(10.0)
-                                controlsVisible = true
-                            }
-                            .testTag("player_forward_10_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Forward10,
-                                contentDescription = stringResource(R.string.action_forward_10),
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
+                    DynamicSeekButton(
+                        isForward = true,
+                        seconds = seekStepSeconds,
+                        onClick = {
+                            viewModel.seekBy(seekStepSeconds.toDouble())
+                            controlsVisible = true
+                        },
+                        testTag = "player_forward_button",
+                    )
                 }
 
                 // Bottom Thin Seekbar (4.dp track, small round thumb, >=48.dp touch target)
@@ -468,6 +592,107 @@ fun PlayerScreen(
                     }
                 }
             }
+        }
+
+        // 6. Hold-to-Speed (2.0x) top-center pill indicator
+        AnimatedVisibility(
+            visible = isSpeedBoosted,
+            enter = fadeIn() + scaleIn(initialScale = 0.9f),
+            exit = fadeOut() + scaleOut(targetScale = 0.9f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .padding(top = 18.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.85f)),
+                modifier = Modifier.testTag("player_speed_2x_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.player_speed_2x_badge),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = colors.textPrimary,
+                    )
+                }
+            }
+        }
+
+        // 7. Audio & Subtitle Track Picker Overlay
+        TrackPickerOverlay(
+            visible = trackSheetVisible,
+            audioTracks = playerState.audioTracks,
+            subtitleTracks = playerState.subtitleTracks,
+            selectedAudioTrackId = playerState.selectedAudioTrackId,
+            selectedSubtitleTrackId = playerState.selectedSubtitleTrackId,
+            onSelectAudioTrack = { id -> viewModel.selectAudioTrack(id) },
+            onSelectSubtitleTrack = { id -> viewModel.selectSubtitleTrack(id) },
+            onDismiss = { trackSheetVisible = false },
+        )
+    }
+}
+
+@Composable
+private fun DynamicSeekButton(
+    isForward: Boolean,
+    seconds: Int,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val colors = RaihanexTheme.colors
+    val label = if (isForward) "+${seconds}s" else "-${seconds}s"
+    val contentDesc = if (isForward) {
+        stringResource(R.string.player_forward_dynamic_cd, seconds)
+    } else {
+        stringResource(R.string.player_rewind_dynamic_cd, seconds)
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.56f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+        modifier = Modifier
+            .size(60.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = contentDesc }
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = if (isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = colors.textPrimary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -591,7 +816,10 @@ private fun ThinVideoSeekbar(
 
             // Small round thumb with subtle crimson ring
             val thumbCenter = Offset(
-                x = activeWidth.coerceIn(thumbRadius.toPx(), (widthPx - thumbRadius.toPx()).coerceAtLeast(thumbRadius.toPx())),
+                x = activeWidth.coerceIn(
+                    thumbRadius.toPx(),
+                    (widthPx - thumbRadius.toPx()).coerceAtLeast(thumbRadius.toPx()),
+                ),
                 y = size.height / 2f,
             )
             if (dragging) {

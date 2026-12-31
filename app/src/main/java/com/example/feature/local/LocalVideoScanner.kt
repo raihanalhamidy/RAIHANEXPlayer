@@ -21,7 +21,6 @@ class LocalVideoScanner(private val context: Context) {
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.TITLE,
             MediaStore.Video.Media.BUCKET_ID,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Video.Media.DURATION,
@@ -43,7 +42,6 @@ class LocalVideoScanner(private val context: Context) {
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
             val bucketIdCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
             val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
             val durationCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
@@ -57,8 +55,9 @@ class LocalVideoScanner(private val context: Context) {
                 val id = cursor.getLong(idCol)
                 val contentUri = ContentUris.withAppendedId(collection, id)
                 val displayName = cursor.getString(nameCol).orEmpty().ifBlank { "Video_$id" }
-                val rawTitle = cursor.getString(titleCol).orEmpty()
-                val title = rawTitle.ifBlank { displayName.substringBeforeLast('.') }
+                // Use actual filename (DISPLAY_NAME) instead of embedded TITLE metadata
+                // so web releases do not all display a generic site name.
+                val title = displayName.substringBeforeLast('.').ifBlank { displayName }
                 val folderId = if (bucketIdCol >= 0) {
                     cursor.getString(bucketIdCol).orEmpty().ifBlank { "root" }
                 } else {

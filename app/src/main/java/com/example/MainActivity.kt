@@ -59,16 +59,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.data.AppSettings
 import com.example.core.theme.RaihanexTheme
-import com.example.core.theme.ThemePreset
-import com.example.core.theme.ThemePresets
 import com.example.feature.local.LocalVideosScreen
 import com.example.feature.local.LocalVideosViewModel
-import com.example.feature.placeholder.SettingsPlaceholderScreen
 import com.example.feature.placeholder.StreamIptvPlaceholderScreen
 import com.example.feature.player.PlayerScreen
 import com.example.feature.player.PlayerViewModel
+import com.example.feature.settings.SettingsScreen
+import com.example.feature.settings.SettingsViewModel
 import kotlinx.coroutines.launch
 
 enum class DrawerDestination {
@@ -90,11 +91,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            var activePreset by remember { mutableStateOf(ThemePresets.ObsidianCrimson) }
-            RaihanexTheme(preset = activePreset) {
+            val settingsViewModel: SettingsViewModel = viewModel()
+            val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+
+            RaihanexTheme(preset = settings.themePreset) {
                 RaihanexApp(
-                    activePreset = activePreset,
-                    onSelectPreset = { activePreset = it },
+                    settings = settings,
+                    settingsViewModel = settingsViewModel,
                 )
             }
         }
@@ -103,8 +106,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun RaihanexApp(
-    activePreset: ThemePreset,
-    onSelectPreset: (ThemePreset) -> Unit,
+    settings: AppSettings,
+    settingsViewModel: SettingsViewModel,
 ) {
     val colors = RaihanexTheme.colors
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -128,6 +131,8 @@ private fun RaihanexApp(
         PlayerScreen(
             mediaUri = currentPlayback.uri,
             mediaTitle = currentPlayback.title,
+            seekStepSeconds = settings.seekStepSeconds,
+            defaultDecoderMode = settings.decoderMode,
             viewModel = playerViewModel,
             onBack = { playbackRequest = null },
         )
@@ -158,6 +163,7 @@ private fun RaihanexApp(
                     ) {
                         RightDrawerContent(
                             currentDestination = currentDestination,
+                            activeDecoderValue = settings.decoderMode.mpvValue,
                             onSelectDestination = { dest ->
                                 currentDestination = dest
                                 closeDrawer()
@@ -193,9 +199,17 @@ private fun RaihanexApp(
                         }
 
                         DrawerDestination.Settings -> {
-                            SettingsPlaceholderScreen(
-                                activePreset = activePreset,
-                                onSelectPreset = onSelectPreset,
+                            SettingsScreen(
+                                settings = settings,
+                                onSelectThemePreset = { preset ->
+                                    settingsViewModel.selectThemePreset(preset.id)
+                                },
+                                onSelectSeekStep = { seconds ->
+                                    settingsViewModel.selectSeekStep(seconds)
+                                },
+                                onSelectDecoderMode = { mode ->
+                                    settingsViewModel.selectDecoderMode(mode)
+                                },
                                 onOpenMenu = openDrawer,
                                 onReturnToLocal = { currentDestination = DrawerDestination.LocalVideos },
                             )
@@ -210,6 +224,7 @@ private fun RaihanexApp(
 @Composable
 private fun RightDrawerContent(
     currentDestination: DrawerDestination,
+    activeDecoderValue: String,
     onSelectDestination: (DrawerDestination) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -302,7 +317,7 @@ private fun RightDrawerContent(
             DrawerMenuItem(
                 icon = Icons.Rounded.Settings,
                 label = stringResource(R.string.nav_settings),
-                badge = stringResource(R.string.nav_stage_badge),
+                badge = null,
                 selected = currentDestination == DrawerDestination.Settings,
                 onClick = { onSelectDestination(DrawerDestination.Settings) },
                 testTag = "drawer_item_settings",
@@ -328,7 +343,7 @@ private fun RightDrawerContent(
                     color = colors.primary,
                 )
                 Text(
-                    text = "v${BuildConfig.VERSION_NAME} • hwdec=auto-safe",
+                    text = "v${BuildConfig.VERSION_NAME} • hwdec=$activeDecoderValue",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textTertiary,
                 )

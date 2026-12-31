@@ -7,7 +7,7 @@
     <string name="menu_open_drawer">Buka menu navigasi</string>
     <string name="menu_close_drawer">Tutup menu navigasi</string>
     <string name="drawer_header_title">RAIHANEX Player</string>
-    <string name="drawer_header_subtitle">Tahap 1 • Fondasi libmpv</string>
+    <string name="drawer_header_subtitle">Tahap 2 • Kontrol &amp; Pengaturan</string>
     <string name="nav_local_videos">Video Lokal</string>
     <string name="nav_stream_iptv">Stream / IPTV</string>
     <string name="nav_settings">Pengaturan</string>
@@ -54,4 +54,32 @@
     <string name="placeholder_theme_name_crimson">Obsidian Crimson (Default)</string>
     <string name="placeholder_return_local">Kembali ke Video Lokal</string>
     <string name="placeholder_coming_soon">Segera hadir</string>
+
+    <!-- Tahap 2: Pengaturan -->
+    <string name="settings_subtitle">PREFERENSI PEMUTAR</string>
+    <string name="settings_theme_title">Preset Tema</string>
+    <string name="settings_theme_desc">Pilih kombinasi warna aksen untuk seluruh antarmuka aplikasi.</string>
+    <string name="settings_theme_active">AKTIF</string>
+    <string name="settings_seek_title">Durasi Lompat Maju / Mundur</string>
+    <string name="settings_seek_desc">Atur detik lompatan untuk tombol kontrol cepat di pemutar (1–300 detik).</string>
+    <string name="settings_seek_custom_label">Input kustom (detik)</string>
+    <string name="settings_seek_apply">Terapkan</string>
+    <string name="settings_seek_invalid">Masukkan angka antara 1 sampai 300 detik.</string>
+    <string name="settings_decoder_title">Mode Decoder Video Default</string>
+    <string name="settings_decoder_desc">Gunakan Auto (HW+) untuk efisiensi daya atau Software (SW) untuk file MKV/codec yang sulit didekode.</string>
+
+    <!-- Tahap 2: Kontrol Pemutar -->
+    <string name="player_tracks_button">Audio &amp; Subtitle</string>
+    <string name="player_tracks_title">Trek Media</string>
+    <string name="player_tracks_audio_tab">Audio</string>
+    <string name="player_tracks_subtitle_tab">Subtitle</string>
+    <string name="player_tracks_subtitle_off">Nonaktif (Matikan Subtitle)</string>
+    <string name="player_tracks_empty_audio">Tidak ada trek audio terdeteksi.</string>
+    <string name="player_tracks_empty_sub">Tidak ada trek subtitle pada video ini.</string>
+    <string name="player_tracks_external">Eksternal</string>
+    <string name="player_tracks_default">Default</string>
+    <string name="player_decoder_toggle_cd">Ganti mode decoder HW atau SW</string>
+    <string name="player_speed_2x_badge">2.0×</string>
+    <string name="player_rewind_dynamic_cd">Mundur %1$d detik</string>
+    <string name="player_forward_dynamic_cd">Maju %1$d detik</string>
 </resources>

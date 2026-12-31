@@ -3,6 +3,7 @@ package com.example.core.player
 import android.content.Context
 import android.net.Uri
 import android.view.Surface
+import com.example.core.data.DecoderMode
 import kotlinx.coroutines.flow.StateFlow
 
 sealed interface PlayerStatus {
@@ -11,6 +12,39 @@ sealed interface PlayerStatus {
     data object Ready : PlayerStatus
     data object Ended : PlayerStatus
     data class Error(val message: String) : PlayerStatus
+}
+
+enum class TrackType {
+    AUDIO,
+    SUBTITLE,
+}
+
+data class MediaTrack(
+    val id: Int,
+    val type: TrackType,
+    val title: String,
+    val lang: String,
+    val codec: String,
+    val selected: Boolean,
+    val isDefault: Boolean,
+    val isExternal: Boolean,
+) {
+    val displayLabel: String
+        get() = buildString {
+            when {
+                title.isNotBlank() -> append(title)
+                lang.isNotBlank() -> append(lang.uppercase())
+                else -> append(if (type == TrackType.AUDIO) "Audio #$id" else "Subtitle #$id")
+            }
+        }
+
+    val metadataLabel: String
+        get() = buildList {
+            if (title.isNotBlank() && lang.isNotBlank()) add(lang.uppercase())
+            if (codec.isNotBlank()) add(codec.uppercase())
+            if (isExternal) add("EXT")
+            if (isDefault) add("DEFAULT")
+        }.joinToString(" • ")
 }
 
 data class PlayerState(
@@ -24,7 +58,13 @@ data class PlayerState(
     val bufferedSeconds: Double = 0.0,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
-    val activeHwdec: String = "auto-safe",
+    val decoderMode: DecoderMode = DecoderMode.AUTO_HW,
+    val activeHwdec: String = DecoderMode.AUTO_HW.mpvValue,
+    val playbackSpeed: Double = 1.0,
+    val audioTracks: List<MediaTrack> = emptyList(),
+    val subtitleTracks: List<MediaTrack> = emptyList(),
+    val selectedAudioTrackId: Int? = null,
+    val selectedSubtitleTrackId: Int? = null,
 ) {
     val progress: Float
         get() = if (durationSeconds > 0.0) {
@@ -45,12 +85,12 @@ data class PlayerState(
 }
 
 /**
- * Clean abstraction over the underlying playback engine (libmpv in stage 1).
+ * Clean abstraction over the underlying playback engine (libmpv).
  */
 interface PlayerEngine {
     val state: StateFlow<PlayerState>
 
-    fun init(context: Context)
+    fun init(context: Context, defaultDecoderMode: DecoderMode = DecoderMode.AUTO_HW)
     fun attachSurface(surface: Surface, width: Int, height: Int)
     fun onSurfaceChanged(width: Int, height: Int)
     fun detachSurface()
@@ -60,5 +100,11 @@ interface PlayerEngine {
     fun togglePlayPause()
     fun seekBy(deltaSeconds: Double)
     fun seekTo(positionSeconds: Double)
+    fun setDecoderMode(mode: DecoderMode)
+    fun toggleDecoderMode()
+    fun setPlaybackSpeed(speed: Double)
+    fun refreshTracks()
+    fun selectAudioTrack(trackId: Int)
+    fun selectSubtitleTrack(trackId: Int?)
     fun release()
 }
