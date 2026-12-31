@@ -1,0 +1,57 @@
+<resources>
+    <string name="app_name">RAIHANEX Player</string>
+    <string name="brand_title">RAIHANEX</string>
+    <string name="brand_subtitle">PLAYER</string>
+    <string name="brand_tagline">Pemutar video lokal berbasis libmpv</string>
+
+    <string name="menu_open_drawer">Buka menu navigasi</string>
+    <string name="menu_close_drawer">Tutup menu navigasi</string>
+    <string name="drawer_header_title">RAIHANEX Player</string>
+    <string name="drawer_header_subtitle">Tahap 1 • Fondasi libmpv</string>
+    <string name="nav_local_videos">Video Lokal</string>
+    <string name="nav_stream_iptv">Stream / IPTV</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="nav_stage_badge">Tahap 2</string>
+
+    <string name="action_open_video_file">Buka File Video</string>
+    <string name="action_grant_permission">Izinkan Akses Video</string>
+    <string name="action_open_app_settings">Buka Pengaturan</string>
+    <string name="action_refresh">Pindai ulang video</string>
+    <string name="action_all_folders">Semua Folder</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_play">Putar</string>
+    <string name="action_pause">Jeda</string>
+    <string name="action_rewind_10">Mundur 10 detik</string>
+    <string name="action_forward_10">Maju 10 detik</string>
+    <string name="action_retry">Coba Lagi</string>
+
+    <string name="local_section_folders">Folder Video</string>
+    <string name="local_section_library">Daftar Video</string>
+    <string name="local_hero_badge">ENGINE LIBMPV • ARM64</string>
+    <string name="local_hero_title">Koleksi Video Lokal</string>
+    <string name="local_hero_subtitle">Pindai folder perangkat atau buka MKV, MP4, AVI, WEBM langsung lewat SAF.</string>
+    <string name="local_scanning">Memindai video lokal…</string>
+    <string name="local_empty_title">Belum ada video ditemukan</string>
+    <string name="local_empty_desc">Simpan file video di perangkat atau tekan tombol \"Buka File Video\" untuk memilih langsung.</string>
+    <string name="local_permission_title">Akses media video diperlukan</string>
+    <string name="local_permission_desc">Izinkan akses video untuk memindai folder secara otomatis, atau gunakan tombol SAF tanpa izin penyimpanan.</string>
+    <string name="local_video_count_format">%1$d video</string>
+    <string name="local_folder_count_format">%1$d folder</string>
+
+    <string name="player_hwdec_label">hwdec=auto-safe</string>
+    <string name="player_loading">Memuat video…</string>
+    <string name="player_error_title">Gagal memutar video</string>
+    <string name="player_error_default">Format atau URI video tidak dapat dibuka oleh engine libmpv.</string>
+    <string name="player_toggle_controls">Tampilkan atau sembunyikan kontrol pemutar</string>
+    <string name="player_seekbar_label">Posisi pemutaran video</string>
+    <string name="player_time_separator">/</string>
+
+    <string name="placeholder_stream_title">Stream / IPTV</string>
+    <string name="placeholder_stream_desc">Dukungan playlist M3U, URL HLS/DASH, dan siaran jaringan akan hadir pada tahap pengembangan berikutnya.</string>
+    <string name="placeholder_settings_title">Pengaturan</string>
+    <string name="placeholder_settings_desc">Preset tema, konfigurasi decoder hardware/software, subtitle, dan preferensi audio disiapkan pada tahap berikutnya.</string>
+    <string name="placeholder_theme_preview_label">Preset Tema Aktif</string>
+    <string name="placeholder_theme_name_crimson">Obsidian Crimson (Default)</string>
+    <string name="placeholder_return_local">Kembali ke Video Lokal</string>
+    <string name="placeholder_coming_soon">Segera hadir</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "RAIHANEX Player",
+  "description": "Pemutar video lokal Android ringan berbasis libmpv dengan Jetpack Compose dan Material 3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
