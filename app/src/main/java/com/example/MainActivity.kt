@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -59,10 +60,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.data.AppSettings
-import com.example.core.player.BackgroundPlaybackService
 import com.example.core.player.PlayerSessionController
 import com.example.core.theme.RaihanexTheme
 import com.example.feature.local.LocalVideosScreen
@@ -82,6 +83,8 @@ enum class DrawerDestination {
 }
 
 class MainActivity : ComponentActivity() {
+    private var isInPipMode by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -96,14 +99,33 @@ class MainActivity : ComponentActivity() {
                 RaihanexApp(
                     settings = settings,
                     settingsViewModel = settingsViewModel,
+                    isInPipMode = isInPipMode,
                 )
             }
         }
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+        // When user closes/swipes away the PiP window, Android exits PiP while Activity is STOPPED.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            PlayerSessionController.engine.pause()
+        }
+    }
+
+    override fun onStop() {
+        if (!isInPictureInPictureMode) {
+            PlayerSessionController.engine.pause()
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (isFinishing && !isChangingConfigurations) {
-            BackgroundPlaybackService.stop(this)
             PlayerSessionController.stopAndClearSession()
         }
         super.onDestroy()
@@ -114,6 +136,7 @@ class MainActivity : ComponentActivity() {
 private fun RaihanexApp(
     settings: AppSettings,
     settingsViewModel: SettingsViewModel,
+    isInPipMode: Boolean,
 ) {
     val colors = RaihanexTheme.colors
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -142,6 +165,7 @@ private fun RaihanexApp(
             seekStepSeconds = settings.seekStepSeconds,
             defaultDecoderMode = settings.decoderMode,
             subtitleStyle = settings.subtitleStyle,
+            isInPipMode = isInPipMode,
             viewModel = playerViewModel,
             onBack = { /* PlayerViewModel.stopAndRelease clears activeMedia */ },
         )

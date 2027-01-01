@@ -7,7 +7,6 @@ import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import com.example.core.data.DecoderMode
 import com.example.core.data.SubtitleStyleSettings
-import com.example.core.player.BackgroundPlaybackService
 import com.example.core.player.PlayerEngine
 import com.example.core.player.PlayerSessionController
 import com.example.core.player.PlayerState
@@ -18,7 +17,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val engine: PlayerEngine = PlayerSessionController.engine
     val playerState: StateFlow<PlayerState> = engine.state
-    val backgroundPlayEnabled: StateFlow<Boolean> = PlayerSessionController.backgroundPlayEnabled
 
     private var currentUri: Uri? = null
     private var currentTitle: String = ""
@@ -140,18 +138,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.selectSubtitleTrack(trackId)
     }
 
-    fun enableBackgroundPlay(context: Context) {
-        PlayerSessionController.setBackgroundPlayEnabled(true)
-        BackgroundPlaybackService.start(context.applicationContext)
-    }
-
-    fun disableBackgroundPlay(context: Context) {
-        PlayerSessionController.setBackgroundPlayEnabled(false)
-        BackgroundPlaybackService.stop(context.applicationContext)
-    }
-
-    fun stopAndRelease(context: Context) {
-        BackgroundPlaybackService.stop(context.applicationContext)
+    fun stopAndRelease() {
         PlayerSessionController.stopAndClearSession()
         currentUri = null
         currentTitle = ""

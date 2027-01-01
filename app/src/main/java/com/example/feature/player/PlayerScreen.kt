@@ -1,20 +1,18 @@
 package com.example.feature.player
 
-import android.Manifest
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
+import android.util.Rational
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -51,8 +49,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Subtitles
@@ -129,6 +127,7 @@ fun PlayerScreen(
     seekStepSeconds: Int,
     defaultDecoderMode: DecoderMode,
     subtitleStyle: SubtitleStyleSettings,
+    isInPipMode: Boolean = false,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
 ) {
@@ -138,7 +137,6 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RaihanexTheme.colors
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
-    val backgroundPlayEnabled by viewModel.backgroundPlayEnabled.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var trackSheetVisible by remember { mutableStateOf(false) }
@@ -146,49 +144,40 @@ fun PlayerScreen(
     var scrubProgress by remember { mutableFloatStateOf(0f) }
     var isSpeedBoosted by remember { mutableStateOf(false) }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            viewModel.enableBackgroundPlay(context)
-            Toast.makeText(
-                context,
-                context.getString(R.string.player_bg_play_on_toast),
-                Toast.LENGTH_SHORT,
-            ).show()
+    val enterPipMode: () -> Unit = {
+        val activity = context.findActivity()
+        val supportsPip = context.packageManager.hasSystemFeature(
+            PackageManager.FEATURE_PICTURE_IN_PICTURE,
+        )
+        if (activity != null && supportsPip) {
+            if (isSpeedBoosted) {
+                isSpeedBoosted = false
+                viewModel.setPlaybackSpeed(NORMAL_SPEED)
+            }
+            trackSheetVisible = false
+            controlsVisible = false
+            val aspectRatio = computeSafePipAspectRatio(
+                width = playerState.videoWidth,
+                height = playerState.videoHeight,
+            )
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(aspectRatio)
+                .build()
+            val entered = try {
+                activity.enterPictureInPictureMode(params)
+            } catch (_: IllegalStateException) {
+                false
+            }
+            if (!entered) {
+                controlsVisible = true
+            }
         } else {
             Toast.makeText(
                 context,
-                context.getString(R.string.player_bg_play_permission_denied),
+                context.getString(R.string.player_pip_unsupported),
                 Toast.LENGTH_SHORT,
             ).show()
         }
-    }
-
-    val toggleBackgroundPlay: () -> Unit = {
-        if (backgroundPlayEnabled) {
-            viewModel.disableBackgroundPlay(context)
-            Toast.makeText(
-                context,
-                context.getString(R.string.player_bg_play_off_toast),
-                Toast.LENGTH_SHORT,
-            ).show()
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            viewModel.enableBackgroundPlay(context)
-            Toast.makeText(
-                context,
-                context.getString(R.string.player_bg_play_on_toast),
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-        controlsVisible = true
     }
 
     val exitPlayer: () -> Unit = {
@@ -196,11 +185,11 @@ fun PlayerScreen(
             isSpeedBoosted = false
             viewModel.setPlaybackSpeed(NORMAL_SPEED)
         }
-        viewModel.stopAndRelease(context)
+        viewModel.stopAndRelease()
         onBack()
     }
 
-    BackHandler(enabled = !trackSheetVisible, onBack = exitPlayer)
+    BackHandler(enabled = !trackSheetVisible && !isInPipMode, onBack = exitPlayer)
 
     // Load selected media only if not already loaded in the shared session engine
     LaunchedEffect(mediaUri, isStream) {
@@ -241,20 +230,48 @@ fun PlayerScreen(
         }
     }
 
+    // Sync overlays & system bars on PiP enter/exit without reloading libmpv
+    LaunchedEffect(isInPipMode) {
+        if (isInPipMode) {
+            trackSheetVisible = false
+            controlsVisible = false
+            if (isSpeedBoosted) {
+                isSpeedBoosted = false
+                viewModel.setPlaybackSpeed(NORMAL_SPEED)
+            }
+        } else {
+            controlsVisible = true
+            val window = context.findActivity()?.window
+            window?.let {
+                val controller = WindowCompat.getInsetsController(it, view)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
     // Lifecycle sync:
-    // - ON_PAUSE: reset speed boost; pause ONLY if Background Play is OFF.
+    // - ON_PAUSE: keep playing ONLY while inside Picture-in-Picture mode.
+    // - ON_STOP: always pause cleanly (lockscreen, leaving app, or PiP window closed/swiped away).
     // - ON_RESUME: sync Play/Pause and position from libmpv without reloading.
-    DisposableEffect(lifecycleOwner, backgroundPlayEnabled) {
+    DisposableEffect(lifecycleOwner, isInPipMode) {
         val observer = LifecycleEventObserver { _, event ->
+            val activity = context.findActivity()
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     if (isSpeedBoosted) {
                         isSpeedBoosted = false
                         viewModel.setPlaybackSpeed(NORMAL_SPEED)
                     }
-                    if (!backgroundPlayEnabled) {
+                    val currentlyInPip = isInPipMode || (activity?.isInPictureInPictureMode == true)
+                    if (!currentlyInPip) {
                         viewModel.pause()
                     }
+                }
+
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.pause()
                 }
 
                 Lifecycle.Event.ON_RESUME -> {
@@ -277,9 +294,11 @@ fun PlayerScreen(
         isScrubbing,
         trackSheetVisible,
         isSpeedBoosted,
+        isInPipMode,
         playerState.status,
     ) {
-        if (controlsVisible &&
+        if (!isInPipMode &&
+            controlsVisible &&
             playerState.isPlaying &&
             !isScrubbing &&
             !trackSheetVisible &&
@@ -343,8 +362,8 @@ fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(errorState, trackSheetVisible, playerState.isLiveStream) {
-                    if (errorState != null || trackSheetVisible) return@pointerInput
+                .pointerInput(errorState, trackSheetVisible, isInPipMode, playerState.isLiveStream) {
+                    if (isInPipMode || errorState != null || trackSheetVisible) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(
                             requireUnconsumed = true,
@@ -405,10 +424,10 @@ fun PlayerScreen(
                 },
         )
 
-        // 3. Buffering / loading indicator
+        // 3. Buffering / loading indicator (hidden inside PiP mini window)
         val isLoadingMedia = (playerState.isLoading || playerState.status is PlayerStatus.Loading) &&
             errorState == null
-        if ((isLoadingMedia || playerState.isBuffering) && errorState == null) {
+        if (!isInPipMode && (isLoadingMedia || playerState.isBuffering) && errorState == null) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -430,7 +449,7 @@ fun PlayerScreen(
         }
 
         // 3b. Persistent Back & HW+/SW switch while loading even if overlay controls are hidden
-        if (isLoadingMedia && !controlsVisible && !trackSheetVisible) {
+        if (!isInPipMode && isLoadingMedia && !controlsVisible && !trackSheetVisible) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -504,8 +523,8 @@ fun PlayerScreen(
             }
         }
 
-        // 4. Error overlay
-        if (errorState != null) {
+        // 4. Error overlay (hidden inside PiP mini window)
+        if (!isInPipMode && errorState != null) {
             PlayerErrorOverlay(
                 message = errorState.message,
                 showSwitchToSw = playerState.decoderMode == DecoderMode.AUTO_HW,
@@ -515,9 +534,9 @@ fun PlayerScreen(
             )
         }
 
-        // 5. Interactive overlay controls
+        // 5. Interactive overlay controls (hidden inside PiP mini window)
         AnimatedVisibility(
-            visible = controlsVisible && errorState == null && !trackSheetVisible,
+            visible = !isInPipMode && controlsVisible && errorState == null && !trackSheetVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -662,42 +681,17 @@ fun PlayerScreen(
                         }
                     }
 
-                    // On-demand Background Play headphone toggle (>= 48.dp touch target)
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = toggleBackgroundPlay)
-                            .testTag("player_background_play_button"),
-                        contentAlignment = Alignment.Center,
+                    // Picture-in-Picture (Layar Mini) button (>= 48.dp touch target)
+                    IconButton(
+                        onClick = enterPipMode,
+                        modifier = Modifier.testTag("player_pip_button"),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (backgroundPlayEnabled) {
-                                colors.primaryMuted.copy(alpha = 0.96f)
-                            } else {
-                                Color.Transparent
-                            },
-                            border = if (backgroundPlayEnabled) {
-                                BorderStroke(1.dp, colors.primary)
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Headphones,
-                                    contentDescription = stringResource(R.string.player_bg_play_cd),
-                                    tint = if (backgroundPlayEnabled) {
-                                        colors.primary
-                                    } else {
-                                        colors.textPrimary
-                                    },
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.player_pip_cd),
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
 
                     // Audio & Subtitle track picker button (>= 48.dp touch target)
@@ -872,7 +866,7 @@ fun PlayerScreen(
 
         // 6. Hold-to-Speed (2.0x) top-center pill indicator
         AnimatedVisibility(
-            visible = isSpeedBoosted,
+            visible = !isInPipMode && isSpeedBoosted,
             enter = fadeIn() + scaleIn(initialScale = 0.9f),
             exit = fadeOut() + scaleOut(targetScale = 0.9f),
             modifier = Modifier
@@ -911,7 +905,7 @@ fun PlayerScreen(
 
         // 7. Audio & Subtitle Track Picker Overlay
         TrackPickerOverlay(
-            visible = trackSheetVisible,
+            visible = !isInPipMode && trackSheetVisible,
             audioTracks = playerState.audioTracks,
             subtitleTracks = playerState.subtitleTracks,
             selectedAudioTrackId = playerState.selectedAudioTrackId,
@@ -1226,6 +1220,16 @@ private fun PlayerErrorOverlay(
                 }
             }
         }
+    }
+}
+
+private fun computeSafePipAspectRatio(width: Int, height: Int): Rational {
+    if (width <= 0 || height <= 0) return Rational(16, 9)
+    val raw = width.toFloat() / height.toFloat()
+    return when {
+        raw < 0.418f -> Rational(418, 1000)
+        raw > 2.39f -> Rational(239, 100)
+        else -> Rational((raw * 1000f).toInt().coerceIn(418, 2390), 1000)
     }
 }
 

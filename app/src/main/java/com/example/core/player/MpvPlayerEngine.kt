@@ -83,6 +83,10 @@ class MpvPlayerEngine : PlayerEngine {
     @Volatile
     private var voActive = false
 
+    // Set true on surfaceDestroyed so the next surfaceCreated always performs a clean vo=null -> vo=gpu cycle.
+    @Volatile
+    private var needsVoRebind = false
+
     @Volatile
     private var lastSurfaceSize: Pair<Int, Int>? = null
 
@@ -433,6 +437,7 @@ class MpvPlayerEngine : PlayerEngine {
             mpv = instance
             initialized = true
             voActive = false
+            needsVoRebind = false
             surfaceAttached = false
             nativeAttachedSurfaceRef = null
             Log.d(TAG, "init ok gen=$targetGeneration")
@@ -560,6 +565,7 @@ class MpvPlayerEngine : PlayerEngine {
             existingNative === surface &&
             surfaceAttached &&
             voActive &&
+            !needsVoRebind &&
             pendingMedia == null
         ) {
             if (width > 0 && height > 0) {
@@ -572,7 +578,11 @@ class MpvPlayerEngine : PlayerEngine {
         if (width > 0 && height > 0) {
             lastSurfaceSize = width to height
         }
-        Log.d(TAG, "attachSurface queued size=${width}x$height hasMpv=${mpv != null}")
+        Log.d(
+            TAG,
+            "attachSurface queued size=${width}x$height hasMpv=${mpv != null} " +
+                "needsVoRebind=$needsVoRebind fileLoaded=$fileLoaded",
+        )
 
         // Dispatch ALL native MPVLib surface attachment & VO activation off the Main Thread.
         mpvScope.launch {
@@ -605,27 +615,43 @@ class MpvPlayerEngine : PlayerEngine {
                 return
             }
 
-            val isSameNativeSurface =
-                surfaceAttached && nativeAttachedSurfaceRef?.get() === surface
-            if (!isSameNativeSurface) {
+            val isNewNativeSurface =
+                !surfaceAttached || nativeAttachedSurfaceRef?.get() !== surface
+            val isReattach = needsVoRebind || !voActive || isNewNativeSurface
+            val isMidPlaybackReattach = fileLoaded && isReattach
+
+            // Ensure old dead EGL/ANativeWindow context is torn down before binding the new Surface,
+            // even if a fast lock/unlock skipped the earlier detachSurface vo="null" task.
+            if (isMidPlaybackReattach) {
+                Log.d(TAG, "attachSurface cycling vo=null before re-attaching active playback")
+                instance.setPropertyString(PROP_VO, VO_NULL)
+            }
+
+            if (isNewNativeSurface) {
                 Log.d(TAG, "attachSurface native attachSurface() size=${width}x$height")
                 instance.attachSurface(surface)
                 surfaceAttached = true
                 nativeAttachedSurfaceRef = WeakReference(surface)
             }
 
-            if (width > 0 && height > 0) {
-                lastSurfaceSize = width to height
-                instance.setPropertyString("android-surface-size", "${width}x${height}")
+            val effectiveWidth = if (width > 0) width else (lastSurfaceSize?.first ?: 0)
+            val effectiveHeight = if (height > 0) height else (lastSurfaceSize?.second ?: 0)
+            if (effectiveWidth > 0 && effectiveHeight > 0) {
+                lastSurfaceSize = effectiveWidth to effectiveHeight
+                instance.setPropertyString(
+                    PROP_ANDROID_SURFACE_SIZE,
+                    "${effectiveWidth}x${effectiveHeight}",
+                )
             }
 
-            // Activate vo=gpu only once per attach lifecycle (avoid forcing synchronous re-init).
-            if (!voActive) {
+            // Re-activate vo=gpu whenever surface is freshly attached or vo was dropped on surfaceDestroyed.
+            if (isReattach) {
                 val hwdec = resolveMpvHwdec(currentDecoderMode)
-                Log.d(TAG, "attachSurface activating vo=gpu hwdec=$hwdec")
+                Log.d(TAG, "attachSurface activating vo=gpu hwdec=$hwdec reattach=$isMidPlaybackReattach")
                 instance.setPropertyString(PROP_HWDEC, hwdec)
-                instance.setPropertyString("vo", "gpu")
+                instance.setPropertyString(PROP_VO, VO_GPU)
                 voActive = true
+                needsVoRebind = false
             }
 
             val pending = pendingMedia
@@ -640,6 +666,10 @@ class MpvPlayerEngine : PlayerEngine {
                     requestId = pending.requestId,
                     expectedGeneration = pending.generation,
                 )
+            } else if (isMidPlaybackReattach) {
+                // Force a clean frame render on the newly bound Surface without disrupting audio.
+                refreshVideoOutputAfterReattach(instance)
+                syncStateTrigger.tryEmit(Unit)
             } else if (fileLoaded) {
                 syncStateTrigger.tryEmit(Unit)
             }
@@ -662,16 +692,46 @@ class MpvPlayerEngine : PlayerEngine {
         }
     }
 
+    private fun refreshVideoOutputAfterReattach(instance: MPVLib) {
+        try {
+            val paused = instance.getPropertyBoolean(PROP_PAUSE) ?: false
+            val currentVid = instance.getPropertyString(PROP_VID)
+            Log.d(TAG, "reattach frame refresh paused=$paused vid=$currentVid")
+            if (currentVid != null && currentVid.isNotBlank() && currentVid != "no") {
+                if (paused) {
+                    // When paused, an exact zero-offset seek immediately paints the current frame.
+                    instance.command(arrayOf("seek", "0", "relative+exact"))
+                } else {
+                    // While playing, re-selecting vid reconnects the video decoder to vo=gpu
+                    // while leaving the audio track playing uninterrupted.
+                    instance.setPropertyString(PROP_VID, "no")
+                    instance.setPropertyString(PROP_VID, currentVid)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "reattach frame refresh failed: ${t.localizedMessage}")
+        }
+    }
+
     override fun onSurfaceChanged(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
-        if (lastSurfaceSize == (width to height)) return
+        val sizeChanged = lastSurfaceSize != (width to height)
         lastSurfaceSize = width to height
 
         mpvScope.launch {
             val instance = mpv ?: return@launch
-            if (!surfaceAttached) return@launch
+            if (!surfaceAttached || !voActive || needsVoRebind) {
+                val waitingSurface = requestedSurfaceRef?.get()
+                if (waitingSurface != null && waitingSurface.isValid) {
+                    Log.d(TAG, "onSurfaceChanged activating surface/vo size=${width}x$height")
+                    attachAndActivateSurfaceOnWorker(instance, waitingSurface, width, height)
+                }
+                return@launch
+            }
+            if (!sizeChanged) return@launch
             try {
-                instance.setPropertyString("android-surface-size", "${width}x${height}")
+                Log.d(TAG, "onSurfaceChanged android-surface-size=${width}x$height")
+                instance.setPropertyString(PROP_ANDROID_SURFACE_SIZE, "${width}x${height}")
             } catch (_: Throwable) {
                 // Ignore transient surface resize errors
             }
@@ -686,13 +746,20 @@ class MpvPlayerEngine : PlayerEngine {
             return
         }
 
-        Log.d(TAG, "detachSurface active wasAttached=$surfaceAttached voActive=$voActive")
+        val wasAttached = surfaceAttached
+        val shouldMarkRebind = wasAttached || voActive || fileLoaded
+        Log.d(
+            TAG,
+            "detachSurface active wasAttached=$wasAttached voActive=$voActive fileLoaded=$fileLoaded",
+        )
         requestedSurfaceRef = null
         nativeAttachedSurfaceRef = null
         lastSurfaceSize = null
-        val wasAttached = surfaceAttached
         surfaceAttached = false
         voActive = false
+        if (shouldMarkRebind) {
+            needsVoRebind = true
+        }
 
         if (!wasAttached) return
 
@@ -708,7 +775,8 @@ class MpvPlayerEngine : PlayerEngine {
             val current = mpv ?: return@launch
             if (current === instance && !surfaceAttached && requestedSurfaceRef?.get() == null) {
                 try {
-                    current.setPropertyString("vo", "null")
+                    Log.d(TAG, "detachSurface setting vo=null (audio keeps playing)")
+                    current.setPropertyString(PROP_VO, VO_NULL)
                 } catch (_: Throwable) {
                     // Ignore if shutting down
                 }
@@ -1285,6 +1353,7 @@ class MpvPlayerEngine : PlayerEngine {
         val wasAttached = surfaceAttached
         surfaceAttached = false
         voActive = false
+        needsVoRebind = false
 
         // Reset exposed UI state immediately so switching between Stream and Local leaves zero stale data
         _state.value = PlayerState(
@@ -1344,6 +1413,11 @@ class MpvPlayerEngine : PlayerEngine {
         private const val PROP_HWDEC_CURRENT = "hwdec-current"
         private const val PROP_TRACK_LIST = "track-list"
         private const val PROP_TRACK_LIST_COUNT = "track-list/count"
+        private const val PROP_VO = "vo"
+        private const val VO_NULL = "null"
+        private const val VO_GPU = "gpu"
+        private const val PROP_ANDROID_SURFACE_SIZE = "android-surface-size"
+        private const val PROP_VID = "vid"
         private const val PROP_AID = "aid"
         private const val PROP_SID = "sid"
         private const val PROP_SUB_BACK_COLOR = "sub-back-color"

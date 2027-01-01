@@ -82,16 +82,9 @@
     <string name="settings_sub_bg_ass_title">Paksa background pada subtitle ASS/SSA</string>
     <string name="settings_sub_bg_ass_desc">Nonaktifkan agar typesetting asli fansub tetap utuh (sub-ass-override=no).</string>
 
-    <!-- Tahap 3: Background Play On-Demand -->
-    <string name="player_bg_play_cd">Aktifkan atau matikan Background Play</string>
-    <string name="player_bg_play_on_toast">Background Play aktif — audio tetap berjalan di latar belakang.</string>
-    <string name="player_bg_play_off_toast">Background Play dimatikan.</string>
-    <string name="player_bg_play_permission_denied">Izin notifikasi diperlukan untuk menjalankan Background Play.</string>
-    <string name="bg_notification_channel_name">Pemutaran Latar Belakang</string>
-    <string name="bg_notification_channel_desc">Kontrol audio saat Background Play diaktifkan oleh pengguna.</string>
-    <string name="bg_notification_playing">Sedang memutar di latar belakang</string>
-    <string name="bg_notification_paused">Dijeda</string>
-    <string name="bg_notification_action_stop">Stop</string>
+    <!-- Picture-in-Picture (Layar Mini) -->
+    <string name="player_pip_cd">Masuk Picture-in-Picture (Layar Mini)</string>
+    <string name="player_pip_unsupported">Perangkat ini tidak mendukung mode Picture-in-Picture.</string>
 
     <!-- Tahap 4: Stream / IPTV & M3U -->
     <string name="stream_top_subtitle">HLS • M3U • IPTV</string>
