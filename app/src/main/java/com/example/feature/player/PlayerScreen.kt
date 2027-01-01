@@ -994,14 +994,17 @@ private fun ThinVideoSeekbar(
     )
     val seekbarLabel = stringResource(R.string.player_seekbar_label)
 
+    val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+    val safeBuffered = if (bufferedProgress.isFinite()) bufferedProgress.coerceIn(0f, 1f) else 0f
+
     Box(
         modifier = modifier
             .height(48.dp)
             .semantics {
                 contentDescription = seekbarLabel
-                progressBarRangeInfo = ProgressBarRangeInfo(progress.coerceIn(0f, 1f), 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(safeProgress, 0f..1f)
                 setProgress { targetValue ->
-                    if (!enabled) {
+                    if (!enabled || !targetValue.isFinite()) {
                         false
                     } else {
                         onValueChange(targetValue.coerceIn(0f, 1f))
@@ -1013,7 +1016,11 @@ private fun ThinVideoSeekbar(
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    if (size.width <= 0) return@detectTapGestures
+                    val fraction = (offset.x / size.width.toFloat())
+                        .takeIf { it.isFinite() }
+                        ?.coerceIn(0f, 1f)
+                        ?: 0f
                     onValueChange(fraction)
                     onValueChangeFinished()
                 }
@@ -1022,8 +1029,12 @@ private fun ThinVideoSeekbar(
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
+                        if (size.width <= 0) return@detectHorizontalDragGestures
                         dragging = true
-                        val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        val fraction = (offset.x / size.width.toFloat())
+                            .takeIf { it.isFinite() }
+                            ?.coerceIn(0f, 1f)
+                            ?: 0f
                         onValueChange(fraction)
                     },
                     onDragEnd = {
@@ -1036,7 +1047,11 @@ private fun ThinVideoSeekbar(
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val fraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        if (size.width <= 0) return@detectHorizontalDragGestures
+                        val fraction = (change.position.x / size.width.toFloat())
+                            .takeIf { it.isFinite() }
+                            ?.coerceIn(0f, 1f)
+                            ?: 0f
                         onValueChange(fraction)
                     },
                 )
@@ -1062,19 +1077,17 @@ private fun ThinVideoSeekbar(
             )
 
             // Buffered track
-            val clampedBuffered = bufferedProgress.coerceIn(0f, 1f)
-            if (clampedBuffered > 0f) {
+            if (safeBuffered > 0f) {
                 drawRoundRect(
                     color = bufferedTrackColor,
                     topLeft = Offset(0f, trackTop),
-                    size = Size(widthPx * clampedBuffered, trackHeightPx),
+                    size = Size(widthPx * safeBuffered, trackHeightPx),
                     cornerRadius = corner,
                 )
             }
 
             // Active played track
-            val clampedProgress = progress.coerceIn(0f, 1f)
-            val activeWidth = widthPx * clampedProgress
+            val activeWidth = widthPx * safeProgress
             if (activeWidth > 0f) {
                 drawRoundRect(
                     color = activeTrackColor,
@@ -1226,6 +1239,7 @@ private fun PlayerErrorOverlay(
 private fun computeSafePipAspectRatio(width: Int, height: Int): Rational {
     if (width <= 0 || height <= 0) return Rational(16, 9)
     val raw = width.toFloat() / height.toFloat()
+    if (!raw.isFinite() || raw <= 0f) return Rational(16, 9)
     return when {
         raw < 0.418f -> Rational(418, 1000)
         raw > 2.39f -> Rational(239, 100)

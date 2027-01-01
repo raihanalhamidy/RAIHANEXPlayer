@@ -3,6 +3,7 @@ package com.example.core.player
 import java.util.Locale
 
 fun formatDurationSeconds(seconds: Double): String {
+    if (!seconds.isFinite() || seconds <= 0.0) return "00:00"
     val totalSeconds = seconds.toLong().coerceAtLeast(0L)
     val hours = totalSeconds / 3600L
     val minutes = (totalSeconds % 3600L) / 60L

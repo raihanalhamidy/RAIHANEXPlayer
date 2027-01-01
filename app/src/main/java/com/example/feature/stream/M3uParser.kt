@@ -58,6 +58,24 @@ object M3uParser {
     }
 
     /**
+     * Validates the base URL (http/https + non-blank host), encodes unencoded spaces
+     * in the base URL, and preserves optional trailing `|Header=Value&...` directives
+     * so the playback engine can apply them via libmpv properties safely.
+     */
+    fun normalizeStreamUrlPreservingPipe(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val normalizedBase = normalizeStreamUrl(trimmed) ?: return null
+        val pipeIndex = trimmed.indexOf('|')
+        return if (pipeIndex >= 0 && pipeIndex + 1 < trimmed.length) {
+            val suffix = trimmed.substring(pipeIndex + 1).trim()
+            if (suffix.isNotEmpty()) "$normalizedBase|$suffix" else normalizedBase
+        } else {
+            normalizedBase
+        }
+    }
+
+    /**
      * Validates that [raw] can be normalized into a valid HTTP or HTTPS URL with a non-blank host.
      */
     fun isValidHttpUrl(raw: String): Boolean = normalizeStreamUrl(raw) != null
@@ -149,11 +167,11 @@ object M3uParser {
                     }
 
                     else -> {
-                        val normalizedUrl = normalizeStreamUrl(line)
+                        val normalizedUrl = normalizeStreamUrlPreservingPipe(line)
                         if (normalizedUrl != null) {
                             index += 1
                             val resolvedName = pendingName?.takeIf { it.isNotBlank() }
-                                ?: deriveTitleFromUrl(normalizedUrl, "Channel #$index")
+                                ?: deriveTitleFromUrl(normalizedUrl.substringBefore('|'), "Channel #$index")
                             val resolvedGroup = pendingGroup?.takeIf { it.isNotBlank() }
                                 ?: defaultGroup
                             val resolvedLogo = pendingLogo?.let { normalizeStreamUrl(it) }

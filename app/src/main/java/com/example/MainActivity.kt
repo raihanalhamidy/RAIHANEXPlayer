@@ -230,11 +230,17 @@ private fun RaihanexApp(
                                 onOpenMenu = openDrawer,
                                 onReturnToLocal = { currentDestination = DrawerDestination.LocalVideos },
                                 onPlayStream = { url, title ->
-                                    PlayerSessionController.setActiveMedia(
-                                        uri = Uri.parse(url),
-                                        title = title,
-                                        isStream = true,
-                                    )
+                                    val trimmed = url.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        val parsedUri = runCatching { Uri.parse(trimmed) }.getOrNull()
+                                        if (parsedUri != null) {
+                                            PlayerSessionController.setActiveMedia(
+                                                uri = parsedUri,
+                                                title = title,
+                                                isStream = true,
+                                            )
+                                        }
+                                    }
                                 },
                             )
                         }

@@ -26,6 +26,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.io.IOException
 import java.lang.ref.WeakReference
+import java.net.URI
+import java.net.URLDecoder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -296,6 +298,7 @@ class MpvPlayerEngine : PlayerEngine {
         }
 
         override fun eventProperty(property: String, value: Double) {
+            if (!value.isFinite()) return
             when (property) {
                 PROP_TIME_POS -> {
                     _state.update { it.copy(positionSeconds = value.coerceAtLeast(0.0)) }
@@ -956,7 +959,18 @@ class MpvPlayerEngine : PlayerEngine {
             }
             val target = resolved as ResolveResult.Success
             detachedFd = target.detachedFd
-            Log.d(TAG, "loadfile cmd req=$requestId hwdec=$hwdec path=${target.path}")
+            applyHttpHeadersSafely(
+                instance = instance,
+                isHttpStream = target.isHttpStream,
+                headers = target.httpHeaders,
+            )
+            val safeLogTarget = if (target.isHttpStream) {
+                val parsedLogUri = runCatching { Uri.parse(target.path) }.getOrNull()
+                "${parsedLogUri?.scheme ?: "http"}://${parsedLogUri?.host ?: "?"} (headers=${target.httpHeaders.keys})"
+            } else {
+                target.path
+            }
+            Log.d(TAG, "loadfile cmd req=$requestId hwdec=$hwdec isStream=$isStream target=$safeLogTarget")
             instance.command(arrayOf("loadfile", target.path, "replace"))
             // Ownership transferred to libmpv via fdclose://
             detachedFd = null
@@ -1008,12 +1022,21 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     private sealed class ResolveResult {
-        data class Success(val path: String, val detachedFd: Int? = null) : ResolveResult()
+        data class Success(
+            val path: String,
+            val detachedFd: Int? = null,
+            val httpHeaders: Map<String, String> = emptyMap(),
+            val isHttpStream: Boolean = false,
+        ) : ResolveResult()
+
         data class Failure(val reason: String) : ResolveResult()
     }
 
     private fun resolvePlayableTarget(uri: Uri): ResolveResult {
-        return when (uri.scheme) {
+        val scheme = uri.scheme?.lowercase()?.trim()
+        return when (scheme) {
+            "http", "https" -> resolveHttpStreamTarget(uri)
+
             "content" -> {
                 val context = appContext
                     ?: return ResolveResult.Failure("Context aplikasi belum tersedia untuk membuka file.")
@@ -1050,11 +1073,117 @@ class MpvPlayerEngine : PlayerEngine {
                 ResolveResult.Success(path = path)
             }
 
-            null, "" -> ResolveResult.Success(path = uri.toString())
             else -> {
-                Log.d(TAG, "openFd skipped: scheme=${uri.scheme}")
-                ResolveResult.Success(path = uri.toString())
+                Log.w(TAG, "resolvePlayableTarget unsupported scheme=${scheme ?: "null"}")
+                ResolveResult.Failure(
+                    "Skema URI tidak didukung: ${scheme?.ifBlank { "kosong" } ?: "kosong"}.",
+                )
             }
+        }
+    }
+
+    /**
+     * Dedicated HTTP/HTTPS resolver for IPTV streams. Never touches ContentResolver.
+     * Separates optional VLC/Kodi-style pipe suffix (`|User-Agent=...&Referer=...`)
+     * from the base URL so libmpv receives a clean URL plus sanitized headers.
+     */
+    private fun resolveHttpStreamTarget(uri: Uri): ResolveResult {
+        val raw = uri.toString().trim()
+        if (raw.isEmpty()) {
+            return ResolveResult.Failure("URL stream kosong.")
+        }
+        val pipeIndex = raw.indexOf('|')
+        val baseUrl = (if (pipeIndex >= 0) raw.substring(0, pipeIndex) else raw)
+            .trim()
+            .replace(" ", "%20")
+        val headerPart = if (pipeIndex >= 0) raw.substring(pipeIndex + 1).trim() else ""
+
+        if (baseUrl.isEmpty()) {
+            return ResolveResult.Failure("URL stream tidak valid (bagian URL kosong).")
+        }
+        val parsedHost = runCatching { URI(baseUrl).host }.getOrNull()
+            ?: runCatching { Uri.parse(baseUrl).host }.getOrNull()
+        if (parsedHost.isNullOrBlank()) {
+            Log.w(TAG, "resolveHttpStreamTarget invalid host for scheme=${uri.scheme}")
+            return ResolveResult.Failure("URL stream tidak valid: nama host tidak ditemukan.")
+        }
+
+        val headers = if (headerPart.isNotEmpty()) parsePipeHeaders(headerPart) else emptyMap()
+        Log.d(
+            TAG,
+            "openFd skipped: network scheme=${uri.scheme?.lowercase()} host=$parsedHost headers=${headers.keys}",
+        )
+        return ResolveResult.Success(
+            path = baseUrl,
+            detachedFd = null,
+            httpHeaders = headers,
+            isHttpStream = true,
+        )
+    }
+
+    private fun parsePipeHeaders(headerSuffix: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        headerSuffix.split('&', ';').forEach { entry ->
+            val eqIndex = entry.indexOf('=')
+            if (eqIndex <= 0) return@forEach
+            val rawKey = entry.substring(0, eqIndex).trim()
+            val rawVal = entry.substring(eqIndex + 1).trim()
+            if (rawKey.isEmpty() || rawVal.isEmpty()) return@forEach
+            val decodedVal = runCatching { URLDecoder.decode(rawVal, "UTF-8") }
+                .getOrDefault(rawVal)
+            val safeKey = sanitizeHeaderToken(rawKey)
+            val safeVal = sanitizeHeaderToken(decodedVal)
+            if (safeKey.isNotEmpty() && safeVal.isNotEmpty()) {
+                result[safeKey] = safeVal
+            }
+        }
+        return result
+    }
+
+    private fun sanitizeHeaderToken(value: String): String {
+        return value
+            .replace("\r", "")
+            .replace("\n", "")
+            .trim()
+    }
+
+    private fun applyHttpHeadersSafely(
+        instance: MPVLib,
+        isHttpStream: Boolean,
+        headers: Map<String, String>,
+    ) {
+        var userAgent = DEFAULT_USER_AGENT
+        var referrer = ""
+        val extraFields = mutableListOf<String>()
+
+        if (isHttpStream && headers.isNotEmpty()) {
+            headers.forEach { (key, value) ->
+                when (key.lowercase()) {
+                    "user-agent", "user_agent" -> userAgent = value
+                    "referer", "referrer" -> referrer = value
+                    else -> extraFields.add("$key: $value")
+                }
+            }
+        }
+
+        // Apply each network property independently so an unsupported property never crashes playback.
+        try {
+            instance.setPropertyString(PROP_USER_AGENT, userAgent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to set $PROP_USER_AGENT: ${t.localizedMessage}")
+        }
+        try {
+            instance.setPropertyString(PROP_REFERRER, referrer)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to set $PROP_REFERRER: ${t.localizedMessage}")
+        }
+        try {
+            instance.setPropertyString(PROP_HTTP_HEADER_FIELDS, "")
+            extraFields.forEach { field ->
+                instance.command(arrayOf("change-list", PROP_HTTP_HEADER_FIELDS, "append", field))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to apply $PROP_HTTP_HEADER_FIELDS: ${t.localizedMessage}")
         }
     }
 
@@ -1423,6 +1552,10 @@ class MpvPlayerEngine : PlayerEngine {
         private const val PROP_SUB_BACK_COLOR = "sub-back-color"
         private const val PROP_SUB_ASS_OVERRIDE = "sub-ass-override"
         private const val PROP_SUB_BORDER_STYLE = "sub-border-style"
+        private const val PROP_USER_AGENT = "user-agent"
+        private const val PROP_REFERRER = "referrer"
+        private const val PROP_HTTP_HEADER_FIELDS = "http-header-fields"
+        private const val DEFAULT_USER_AGENT = "RAIHANEX-Player/1.0"
         private const val BORDER_STYLE_BOX = "opaque-box"
         private const val BORDER_STYLE_OUTLINE = "outline-and-shadow"
     }

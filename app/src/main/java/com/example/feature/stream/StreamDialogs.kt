@@ -78,13 +78,13 @@ fun DirectStreamUrlDialog(
     val defaultTitle = stringResource(R.string.stream_default_direct_title)
 
     val submit: () -> Unit = {
-        val normalizedUrl = M3uParser.normalizeStreamUrl(urlInput)
+        val normalizedUrl = M3uParser.normalizeStreamUrlPreservingPipe(urlInput)
         if (normalizedUrl == null) {
             validationError = invalidUrlMessage
         } else {
             validationError = null
             val resolvedTitle = titleInput.trim().ifBlank {
-                M3uParser.deriveTitleFromUrl(normalizedUrl, defaultTitle)
+                M3uParser.deriveTitleFromUrl(normalizedUrl.substringBefore('|'), defaultTitle)
             }
             onPlayStream(normalizedUrl, resolvedTitle)
         }

@@ -69,18 +69,18 @@ data class PlayerState(
     val selectedSubtitleTrackId: Int? = null,
 ) {
     val isLiveStream: Boolean
-        get() = isStream && durationSeconds <= 0.0
+        get() = isStream && (!durationSeconds.isFinite() || durationSeconds <= 0.0)
 
     val progress: Float
-        get() = if (durationSeconds > 0.0) {
-            (positionSeconds / durationSeconds).toFloat().coerceIn(0f, 1f)
+        get() = if (durationSeconds.isFinite() && durationSeconds > 0.0 && positionSeconds.isFinite()) {
+            (positionSeconds / durationSeconds).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         } else {
             0f
         }
 
     val bufferedProgress: Float
-        get() = if (durationSeconds > 0.0) {
-            (bufferedSeconds / durationSeconds).toFloat().coerceIn(0f, 1f)
+        get() = if (durationSeconds.isFinite() && durationSeconds > 0.0 && bufferedSeconds.isFinite()) {
+            (bufferedSeconds / durationSeconds).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         } else {
             0f
         }
