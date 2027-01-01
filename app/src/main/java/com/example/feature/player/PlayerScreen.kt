@@ -33,6 +33,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -403,10 +405,10 @@ fun PlayerScreen(
                 },
         )
 
-        // 3. Buffering indicator
-        if ((playerState.isBuffering || playerState.status is PlayerStatus.Loading) &&
+        // 3. Buffering / loading indicator
+        val isLoadingMedia = (playerState.isLoading || playerState.status is PlayerStatus.Loading) &&
             errorState == null
-        ) {
+        if ((isLoadingMedia || playerState.isBuffering) && errorState == null) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -417,7 +419,7 @@ fun PlayerScreen(
                     strokeWidth = 3.dp,
                     modifier = Modifier.size(40.dp),
                 )
-                if (!controlsVisible) {
+                if (!controlsVisible || isLoadingMedia) {
                     Text(
                         text = stringResource(R.string.player_loading),
                         style = MaterialTheme.typography.labelMedium,
@@ -427,10 +429,87 @@ fun PlayerScreen(
             }
         }
 
+        // 3b. Persistent Back & HW+/SW switch while loading even if overlay controls are hidden
+        if (isLoadingMedia && !controlsVisible && !trackSheetVisible) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = exitPlayer,
+                    modifier = Modifier.testTag("player_loading_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clickable {
+                            val nextMode = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                DecoderMode.SOFTWARE
+                            } else {
+                                DecoderMode.AUTO_HW
+                            }
+                            viewModel.retryWithDecoderMode(nextMode)
+                        }
+                        .testTag("player_loading_decoder_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                            colors.primaryMuted.copy(alpha = 0.92f)
+                        } else {
+                            colors.surfaceHigh.copy(alpha = 0.92f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                colors.primary.copy(alpha = 0.7f)
+                            } else {
+                                colors.warning.copy(alpha = 0.8f)
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                stringResource(R.string.player_retry_sw_mode)
+                            } else {
+                                playerState.decoderMode.shortBadge
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                colors.textPrimary
+                            } else {
+                                colors.warning
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         // 4. Error overlay
         if (errorState != null) {
             PlayerErrorOverlay(
                 message = errorState.message,
+                showSwitchToSw = playerState.decoderMode == DecoderMode.AUTO_HW,
+                onSwitchToSw = { viewModel.retryWithDecoderMode(DecoderMode.SOFTWARE) },
                 onRetry = { viewModel.retry() },
                 onBack = exitPlayer,
             )
@@ -536,7 +615,16 @@ fun PlayerScreen(
                         modifier = Modifier
                             .height(48.dp)
                             .clickable {
-                                viewModel.toggleDecoderMode()
+                                if (isLoadingMedia) {
+                                    val nextMode = if (playerState.decoderMode == DecoderMode.AUTO_HW) {
+                                        DecoderMode.SOFTWARE
+                                    } else {
+                                        DecoderMode.AUTO_HW
+                                    }
+                                    viewModel.retryWithDecoderMode(nextMode)
+                                } else {
+                                    viewModel.toggleDecoderMode()
+                                }
                                 controlsVisible = true
                             }
                             .testTag("player_decoder_toggle_button"),
@@ -1034,6 +1122,8 @@ private fun ThinVideoSeekbar(
 @Composable
 private fun PlayerErrorOverlay(
     message: String,
+    showSwitchToSw: Boolean,
+    onSwitchToSw: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -1050,7 +1140,9 @@ private fun PlayerErrorOverlay(
             shape = RoundedCornerShape(20.dp),
             color = colors.surfaceElevated,
             border = BorderStroke(1.dp, colors.outline),
-            modifier = Modifier.width(420.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp),
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -1074,17 +1166,19 @@ private fun PlayerErrorOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
-                    maxLines = 4,
+                    maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
                         onClick = onBack,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outline),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("player_error_back_button"),
@@ -1092,7 +1186,25 @@ private fun PlayerErrorOverlay(
                         Text(
                             text = stringResource(R.string.action_back),
                             color = colors.textPrimary,
+                            maxLines = 1,
                         )
+                    }
+                    if (showSwitchToSw) {
+                        OutlinedButton(
+                            onClick = onSwitchToSw,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.85f)),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("player_error_sw_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_retry_sw_mode),
+                                color = colors.warning,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     Button(
                         onClick = onRetry,
@@ -1101,11 +1213,15 @@ private fun PlayerErrorOverlay(
                             containerColor = colors.primary,
                             contentColor = colors.onPrimary,
                         ),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("player_error_retry_button"),
                     ) {
-                        Text(text = stringResource(R.string.action_retry))
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            maxLines = 1,
+                        )
                     }
                 }
             }

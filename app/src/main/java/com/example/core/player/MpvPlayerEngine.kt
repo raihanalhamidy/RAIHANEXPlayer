@@ -3,15 +3,19 @@ package com.example.core.player
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.view.Surface
 import com.example.core.data.DecoderMode
 import com.example.core.data.SubtitleStyleSettings
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +27,6 @@ import org.json.JSONArray
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -48,6 +51,8 @@ class MpvPlayerEngine : PlayerEngine {
     }.asCoroutineDispatcher()
 
     private val mpvScope = CoroutineScope(SupervisorJob() + mpvDispatcher)
+    // Separate timer scope so load timeouts still fire even if libmpv blocks the single worker thread.
+    private val timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var appContext: Context? = null
@@ -58,7 +63,7 @@ class MpvPlayerEngine : PlayerEngine {
     @Volatile
     private var initialized = false
 
-    private val initInProgress = AtomicBoolean(false)
+    private val activeInitGeneration = AtomicInteger(-1)
     private val engineGeneration = AtomicInteger(0)
 
     @Volatile
@@ -67,8 +72,13 @@ class MpvPlayerEngine : PlayerEngine {
     @Volatile
     private var surfaceAttached = false
 
+    // Latest valid Surface requested by SurfaceHolder (updated on caller thread)
     @Volatile
-    private var attachedSurfaceRef: WeakReference<Surface>? = null
+    private var requestedSurfaceRef: WeakReference<Surface>? = null
+
+    // Surface actually passed to native instance.attachSurface (updated on worker thread)
+    @Volatile
+    private var nativeAttachedSurfaceRef: WeakReference<Surface>? = null
 
     @Volatile
     private var voActive = false
@@ -80,6 +90,8 @@ class MpvPlayerEngine : PlayerEngine {
         val uri: Uri,
         val title: String,
         val isStream: Boolean,
+        val requestId: Long,
+        val generation: Int,
     )
 
     @Volatile
@@ -96,6 +108,10 @@ class MpvPlayerEngine : PlayerEngine {
 
     private val lastSyncTimestampMs = AtomicLong(0L)
     private val lastTrackRefreshTimestampMs = AtomicLong(0L)
+    private val loadRequestId = AtomicLong(0L)
+
+    @Volatile
+    private var loadTimeoutJob: Job? = null
 
     // Non-blocking triggers emitted from EventObserver / UI thread
     private val trackRefreshTrigger = MutableSharedFlow<Unit>(
@@ -147,11 +163,13 @@ class MpvPlayerEngine : PlayerEngine {
         override fun event(eventId: Int) {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    Log.d(TAG, "event START_FILE req=${loadRequestId.get()} gen=${engineGeneration.get()}")
                     fileLoaded = false
                     lastNativeError = null
                     _state.update {
                         it.copy(
                             status = PlayerStatus.Loading,
+                            isLoading = true,
                             isBuffering = true,
                             playbackSpeed = DEFAULT_SPEED,
                             audioTracks = emptyList(),
@@ -163,18 +181,27 @@ class MpvPlayerEngine : PlayerEngine {
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    Log.d(TAG, "event FILE_LOADED req=${loadRequestId.get()} gen=${engineGeneration.get()}")
+                    cancelLoadTimeout()
                     fileLoaded = true
                     _state.update {
-                        it.copy(status = PlayerStatus.Ready, isBuffering = false)
+                        it.copy(
+                            status = PlayerStatus.Ready,
+                            isLoading = false,
+                            isBuffering = false,
+                        )
                     }
                     trackRefreshTrigger.tryEmit(Unit)
                     syncStateTrigger.tryEmit(Unit)
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    Log.d(TAG, "event PLAYBACK_RESTART fileLoaded=$fileLoaded")
+                    cancelLoadTimeout()
                     _state.update {
                         it.copy(
                             status = if (it.status is PlayerStatus.Error) it.status else PlayerStatus.Ready,
+                            isLoading = false,
                             isBuffering = false,
                         )
                     }
@@ -186,13 +213,16 @@ class MpvPlayerEngine : PlayerEngine {
         }
 
         override fun eventEndFile(reason: Int, error: Int) {
+            Log.w(TAG, "event END_FILE reason=$reason error=$error lastErr=$lastNativeError")
             fileLoaded = false
             when (reason) {
                 MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF -> {
+                    cancelLoadTimeout()
                     _state.update {
                         it.copy(
                             status = PlayerStatus.Ended,
                             isPlaying = false,
+                            isLoading = false,
                             isBuffering = false,
                             playbackSpeed = DEFAULT_SPEED,
                             positionSeconds = it.durationSeconds.takeIf { d -> d > 0.0 } ?: it.positionSeconds,
@@ -201,15 +231,49 @@ class MpvPlayerEngine : PlayerEngine {
                 }
 
                 MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR -> {
-                    val detail = lastNativeError?.takeIf { it.isNotBlank() }
+                    cancelLoadTimeout()
+                    val baseError = lastNativeError?.takeIf { it.isNotBlank() }
                         ?: "Format atau sumber video tidak dapat didekode oleh libmpv (kode $error)."
+                    val detail = appendHwdecHintIfRelevant(baseError)
                     _state.update {
                         it.copy(
                             status = PlayerStatus.Error(detail),
                             isPlaying = false,
+                            isLoading = false,
                             isBuffering = false,
                             playbackSpeed = DEFAULT_SPEED,
                         )
+                    }
+                }
+
+                MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_STOP,
+                MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_REDIRECT,
+                -> {
+                    // During loadfile replace or playlist redirect, a new START_FILE follows.
+                }
+
+                else -> {
+                    cancelLoadTimeout()
+                    val detail = if (error < 0) {
+                        appendHwdecHintIfRelevant(
+                            lastNativeError?.takeIf { it.isNotBlank() }
+                                ?: "Pemutaran terhenti sebelum video dimuat (kode $error).",
+                        )
+                    } else {
+                        "Pemutaran dihentikan sebelum file selesai dimuat."
+                    }
+                    _state.update {
+                        if (it.status is PlayerStatus.Loading || it.isLoading) {
+                            it.copy(
+                                status = PlayerStatus.Error(detail),
+                                isPlaying = false,
+                                isLoading = false,
+                                isBuffering = false,
+                                playbackSpeed = DEFAULT_SPEED,
+                            )
+                        } else {
+                            it.copy(isLoading = false, isBuffering = false)
+                        }
                     }
                 }
             }
@@ -290,7 +354,9 @@ class MpvPlayerEngine : PlayerEngine {
     private val logObserver = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR && text.isNotBlank()) {
-                lastNativeError = text.trim()
+                val clean = text.trim()
+                lastNativeError = "[$prefix] $clean"
+                Log.e(TAG, "libmpv($prefix): $clean")
             }
         }
     }
@@ -300,16 +366,31 @@ class MpvPlayerEngine : PlayerEngine {
         appContext = applicationContext
         currentDecoderMode = defaultDecoderMode
 
-        if (initialized || !initInProgress.compareAndSet(false, true)) {
+        val targetGeneration = engineGeneration.get()
+        if (initialized && mpv != null) {
+            Log.d(TAG, "init skipped: already initialized gen=$targetGeneration")
             return
         }
 
-        val targetGeneration = engineGeneration.get()
+        // Generation-aware guard so release() during init() never blocks a subsequent init().
+        while (true) {
+            val inFlight = activeInitGeneration.get()
+            if (inFlight == targetGeneration) {
+                Log.d(TAG, "init skipped: already queued/running gen=$targetGeneration")
+                return
+            }
+            if (activeInitGeneration.compareAndSet(inFlight, targetGeneration)) {
+                break
+            }
+        }
+
+        Log.d(TAG, "init queued gen=$targetGeneration mode=$defaultDecoderMode")
         mpvScope.launch {
             try {
                 initOnWorker(applicationContext, defaultDecoderMode, targetGeneration)
             } finally {
-                initInProgress.set(false)
+                // Only clear if we are still the active init generation.
+                activeInitGeneration.compareAndSet(targetGeneration, -1)
             }
         }
     }
@@ -319,19 +400,27 @@ class MpvPlayerEngine : PlayerEngine {
         defaultDecoderMode: DecoderMode,
         targetGeneration: Int,
     ) {
-        if (initialized && mpv != null) return
-        if (engineGeneration.get() != targetGeneration) return
+        if (engineGeneration.get() != targetGeneration) {
+            Log.d(TAG, "init aborted before create: targetGen=$targetGeneration currentGen=${engineGeneration.get()}")
+            return
+        }
+        if (initialized && mpv != null) {
+            Log.d(TAG, "init skipped on worker: already initialized gen=$targetGeneration")
+            return
+        }
 
         var createdInstance: MPVLib? = null
         try {
+            Log.d(TAG, "init start gen=$targetGeneration hwdec=${resolveMpvHwdec(defaultDecoderMode)}")
             val instance = MPVLib.create(applicationContext)
                 ?: throw IllegalStateException("Gagal membuat instance native libmpv.")
             createdInstance = instance
             configureOptions(instance, defaultDecoderMode)
             instance.init()
 
-            // Abort cleanly if release() ran while init() was in progress to avoid leaking native memory
+            // Abort cleanly if release() ran while init() was in progress to avoid leaking native memory.
             if (engineGeneration.get() != targetGeneration) {
+                Log.w(TAG, "init aborted after native init: targetGen=$targetGeneration currentGen=${engineGeneration.get()}")
                 try {
                     instance.destroy()
                 } catch (_: Throwable) {
@@ -344,6 +433,10 @@ class MpvPlayerEngine : PlayerEngine {
             mpv = instance
             initialized = true
             voActive = false
+            surfaceAttached = false
+            nativeAttachedSurfaceRef = null
+            Log.d(TAG, "init ok gen=$targetGeneration")
+
             _state.update {
                 it.copy(
                     status = if (it.status is PlayerStatus.Error) PlayerStatus.Idle else it.status,
@@ -353,13 +446,17 @@ class MpvPlayerEngine : PlayerEngine {
                 )
             }
 
-            // If a Surface arrived before init finished, attach & configure VO now on worker thread
-            val surface = attachedSurfaceRef?.get()
+            // If a Surface arrived before init finished, attach & configure VO now on worker thread.
+            val surface = requestedSurfaceRef?.get()
             if (surface != null && surface.isValid) {
                 val size = lastSurfaceSize
+                Log.d(TAG, "init attaching waiting surface size=${size?.first ?: 0}x${size?.second ?: 0}")
                 attachAndActivateSurfaceOnWorker(instance, surface, size?.first ?: 0, size?.second ?: 0)
+            } else {
+                Log.d(TAG, "init done; waiting for valid Surface")
             }
         } catch (t: Throwable) {
+            Log.e(TAG, "init failed gen=$targetGeneration", t)
             if (createdInstance != null && mpv !== createdInstance) {
                 try {
                     createdInstance.destroy()
@@ -367,9 +464,17 @@ class MpvPlayerEngine : PlayerEngine {
                     // Ignore cleanup errors
                 }
             }
+            // Do not clobber state belonging to a newer generation.
+            if (engineGeneration.get() != targetGeneration) {
+                Log.w(TAG, "init error ignored for stale gen=$targetGeneration currentGen=${engineGeneration.get()}")
+                return
+            }
             mpv = null
             initialized = false
             voActive = false
+            surfaceAttached = false
+            nativeAttachedSurfaceRef = null
+            cancelLoadTimeout()
             _state.update {
                 it.copy(
                     status = PlayerStatus.Error(
@@ -377,6 +482,7 @@ class MpvPlayerEngine : PlayerEngine {
                             ?: "Library native libmpv tidak tersedia pada perangkat ini (membutuhkan ABI arm64-v8a).",
                     ),
                     isPlaying = false,
+                    isLoading = false,
                     isBuffering = false,
                     decoderMode = defaultDecoderMode,
                     activeHwdec = resolveMpvHwdec(defaultDecoderMode),
@@ -443,27 +549,38 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun attachSurface(surface: Surface, width: Int, height: Int) {
-        if (!surface.isValid) return
+        if (!surface.isValid) {
+            Log.w(TAG, "attachSurface ignored: invalid surface")
+            return
+        }
 
-        val existing = attachedSurfaceRef?.get()
-        if (existing === surface && surfaceAttached) {
+        val existingRequested = requestedSurfaceRef?.get()
+        val existingNative = nativeAttachedSurfaceRef?.get()
+        if (existingRequested === surface &&
+            existingNative === surface &&
+            surfaceAttached &&
+            voActive &&
+            pendingMedia == null
+        ) {
             if (width > 0 && height > 0) {
                 onSurfaceChanged(width, height)
             }
             return
         }
 
-        attachedSurfaceRef = WeakReference(surface)
+        requestedSurfaceRef = WeakReference(surface)
         if (width > 0 && height > 0) {
             lastSurfaceSize = width to height
         }
+        Log.d(TAG, "attachSurface queued size=${width}x$height hasMpv=${mpv != null}")
 
-        // Dispatch ALL native MPVLib surface attachment & VO activation off the Main Thread
+        // Dispatch ALL native MPVLib surface attachment & VO activation off the Main Thread.
         mpvScope.launch {
-            val instance = mpv ?: return@launch
-            if (!surface.isValid) return@launch
-            // Ensure this is still the latest requested surface
-            if (attachedSurfaceRef?.get() !== surface) return@launch
+            val instance = mpv
+            if (instance == null) {
+                Log.d(TAG, "attachSurface deferred: mpv not initialized yet")
+                return@launch
+            }
             attachAndActivateSurfaceOnWorker(instance, surface, width, height)
         }
     }
@@ -475,10 +592,26 @@ class MpvPlayerEngine : PlayerEngine {
         height: Int,
     ) {
         try {
-            val isSameSurface = surfaceAttached && attachedSurfaceRef?.get() === surface && voActive
-            if (!isSameSurface) {
+            if (mpv !== instance) {
+                Log.w(TAG, "attachSurface skipped: stale instance")
+                return
+            }
+            if (!surface.isValid) {
+                Log.w(TAG, "attachSurface skipped: surface no longer valid")
+                return
+            }
+            if (requestedSurfaceRef?.get() !== surface) {
+                Log.d(TAG, "attachSurface skipped: replaced by newer surface or detached")
+                return
+            }
+
+            val isSameNativeSurface =
+                surfaceAttached && nativeAttachedSurfaceRef?.get() === surface
+            if (!isSameNativeSurface) {
+                Log.d(TAG, "attachSurface native attachSurface() size=${width}x$height")
                 instance.attachSurface(surface)
                 surfaceAttached = true
+                nativeAttachedSurfaceRef = WeakReference(surface)
             }
 
             if (width > 0 && height > 0) {
@@ -486,9 +619,11 @@ class MpvPlayerEngine : PlayerEngine {
                 instance.setPropertyString("android-surface-size", "${width}x${height}")
             }
 
-            // Activate vo=gpu only once per attach lifecycle (avoid forcing synchronous re-init)
+            // Activate vo=gpu only once per attach lifecycle (avoid forcing synchronous re-init).
             if (!voActive) {
-                instance.setPropertyString(PROP_HWDEC, resolveMpvHwdec(currentDecoderMode))
+                val hwdec = resolveMpvHwdec(currentDecoderMode)
+                Log.d(TAG, "attachSurface activating vo=gpu hwdec=$hwdec")
+                instance.setPropertyString(PROP_HWDEC, hwdec)
                 instance.setPropertyString("vo", "gpu")
                 voActive = true
             }
@@ -496,17 +631,32 @@ class MpvPlayerEngine : PlayerEngine {
             val pending = pendingMedia
             if (pending != null) {
                 pendingMedia = null
-                loadMediaOnWorker(instance, pending.uri, pending.title, pending.isStream)
+                Log.d(TAG, "attachSurface flushing pending loadfile req=${pending.requestId}")
+                loadMediaOnWorker(
+                    instance = instance,
+                    uri = pending.uri,
+                    title = pending.title,
+                    isStream = pending.isStream,
+                    requestId = pending.requestId,
+                    expectedGeneration = pending.generation,
+                )
             } else if (fileLoaded) {
                 syncStateTrigger.tryEmit(Unit)
             }
         } catch (t: Throwable) {
+            Log.e(TAG, "attachSurface failed", t)
+            cancelLoadTimeout()
             voActive = false
             _state.update {
                 it.copy(
                     status = PlayerStatus.Error(
-                        t.localizedMessage ?: "Gagal mengaitkan permukaan render video.",
+                        appendHwdecHintIfRelevant(
+                            "${t.javaClass.simpleName}: ${t.localizedMessage ?: "Gagal mengaitkan permukaan render video."}",
+                        ),
                     ),
+                    isPlaying = false,
+                    isLoading = false,
+                    isBuffering = false,
                 )
             }
         }
@@ -529,13 +679,16 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun detachSurface(surface: Surface?) {
-        val currentSurface = attachedSurfaceRef?.get()
-        // Only detach if the destroyed Surface matches the currently active Surface
-        if (surface != null && currentSurface != null && currentSurface !== surface) {
+        val currentRequested = requestedSurfaceRef?.get()
+        // Only detach if the destroyed Surface matches the currently requested active Surface.
+        if (surface != null && currentRequested != null && currentRequested !== surface) {
+            Log.d(TAG, "detachSurface ignored: non-active surface destroyed")
             return
         }
 
-        attachedSurfaceRef = null
+        Log.d(TAG, "detachSurface active wasAttached=$surfaceAttached voActive=$voActive")
+        requestedSurfaceRef = null
+        nativeAttachedSurfaceRef = null
         lastSurfaceSize = null
         val wasAttached = surfaceAttached
         surfaceAttached = false
@@ -548,12 +701,12 @@ class MpvPlayerEngine : PlayerEngine {
         val instance = mpv ?: return
         try {
             instance.detachSurface()
-        } catch (_: Throwable) {
-            // Surface may already be released
+        } catch (t: Throwable) {
+            Log.w(TAG, "detachSurface native call failed: ${t.localizedMessage}")
         }
         mpvScope.launch {
             val current = mpv ?: return@launch
-            if (!surfaceAttached && attachedSurfaceRef?.get() == null) {
+            if (current === instance && !surfaceAttached && requestedSurfaceRef?.get() == null) {
                 try {
                     current.setPropertyString("vo", "null")
                 } catch (_: Throwable) {
@@ -565,6 +718,9 @@ class MpvPlayerEngine : PlayerEngine {
 
     override fun loadMedia(uri: Uri, title: String, isStream: Boolean) {
         fileLoaded = false
+        val requestId = loadRequestId.incrementAndGet()
+        val generation = engineGeneration.get()
+        Log.d(TAG, "loadMedia req=$requestId gen=$generation scheme=${uri.scheme} isStream=$isStream")
         _state.update {
             it.copy(
                 status = PlayerStatus.Loading,
@@ -581,21 +737,113 @@ class MpvPlayerEngine : PlayerEngine {
                 subtitleTracks = emptyList(),
                 selectedAudioTrackId = null,
                 selectedSubtitleTrackId = null,
+                isLoading = true,
                 isBuffering = true,
             )
         }
 
-        pendingMedia = PendingMedia(uri = uri, title = title, isStream = isStream)
+        pendingMedia = PendingMedia(
+            uri = uri,
+            title = title,
+            isStream = isStream,
+            requestId = requestId,
+            generation = generation,
+        )
+        scheduleLoadTimeout(requestId = requestId, isStream = isStream)
 
         mpvScope.launch {
-            val instance = mpv ?: return@launch
-            if (!surfaceAttached || !voActive) {
-                // Keep pendingMedia until attachAndActivateSurfaceOnWorker runs
+            val instance = mpv
+            if (instance == null) {
+                Log.d(TAG, "loadMedia req=$requestId deferred: mpv is null (kept pending)")
                 return@launch
             }
-            val pending = pendingMedia ?: return@launch
+            if (engineGeneration.get() != generation) {
+                Log.w(TAG, "loadMedia req=$requestId skipped: stale gen=$generation currentGen=${engineGeneration.get()}")
+                return@launch
+            }
+            if (!surfaceAttached || !voActive) {
+                val waitingSurface = requestedSurfaceRef?.get()
+                if (waitingSurface != null && waitingSurface.isValid) {
+                    val size = lastSurfaceSize
+                    Log.d(TAG, "loadMedia req=$requestId activating surface/vo first")
+                    attachAndActivateSurfaceOnWorker(
+                        instance = instance,
+                        surface = waitingSurface,
+                        width = size?.first ?: 0,
+                        height = size?.second ?: 0,
+                    )
+                } else {
+                    Log.d(TAG, "loadMedia req=$requestId deferred: surfaceAttached=$surfaceAttached voActive=$voActive")
+                }
+                return@launch
+            }
+            val pending = pendingMedia
+            if (pending == null) {
+                Log.d(TAG, "loadMedia req=$requestId skipped: pending already consumed")
+                return@launch
+            }
             pendingMedia = null
-            loadMediaOnWorker(instance, pending.uri, pending.title, pending.isStream)
+            loadMediaOnWorker(
+                instance = instance,
+                uri = pending.uri,
+                title = pending.title,
+                isStream = pending.isStream,
+                requestId = pending.requestId,
+                expectedGeneration = pending.generation,
+            )
+        }
+    }
+
+    private fun scheduleLoadTimeout(requestId: Long, isStream: Boolean) {
+        cancelLoadTimeout()
+        val timeoutMs = if (isStream) STREAM_LOAD_TIMEOUT_MS else LOCAL_LOAD_TIMEOUT_MS
+        loadTimeoutJob = timeoutScope.launch {
+            delay(timeoutMs)
+            if (loadRequestId.get() != requestId || fileLoaded) return@launch
+            val current = _state.value
+            if (current.status !is PlayerStatus.Loading && !current.isLoading) return@launch
+
+            Log.e(TAG, "load timeout req=$requestId isStream=$isStream timeoutMs=$timeoutMs lastErr=$lastNativeError")
+            val baseMessage = if (isStream) {
+                "Stream terlalu lama merespons (timeout 20 detik). Periksa koneksi internet, URL stream, atau coba mode SW."
+            } else {
+                "Video terlalu lama dimuat (timeout 10 detik). File mungkin rusak, format tidak didukung, atau decoder HW+ gagal memulai."
+            }
+            _state.update {
+                if (loadRequestId.get() != requestId || fileLoaded) {
+                    it
+                } else {
+                    it.copy(
+                        status = PlayerStatus.Error(baseMessage),
+                        isPlaying = false,
+                        isLoading = false,
+                        isBuffering = false,
+                    )
+                }
+            }
+            mpvScope.launch {
+                if (loadRequestId.get() != requestId || fileLoaded) return@launch
+                try {
+                    mpv?.command(arrayOf("stop"))
+                } catch (_: Throwable) {
+                    // Best-effort stop so a timed-out file cannot start playing behind the error overlay
+                }
+            }
+        }
+    }
+
+    private fun cancelLoadTimeout() {
+        loadTimeoutJob?.cancel()
+        loadTimeoutJob = null
+    }
+
+    private fun appendHwdecHintIfRelevant(message: String): String {
+        return if (currentDecoderMode == DecoderMode.AUTO_HW &&
+            !message.contains("Mode SW", ignoreCase = true)
+        ) {
+            "$message\n\nJika mode HW+ (mediacodec-copy) gagal memulai decoding, ketuk \"Coba Mode SW\"."
+        } else {
+            message
         }
     }
 
@@ -604,84 +852,141 @@ class MpvPlayerEngine : PlayerEngine {
         uri: Uri,
         title: String,
         isStream: Boolean,
+        requestId: Long,
+        expectedGeneration: Int,
     ) {
         var detachedFd: Int? = null
         try {
+            if (engineGeneration.get() != expectedGeneration || mpv !== instance) {
+                Log.w(TAG, "loadfile skipped: stale gen=$expectedGeneration currentGen=${engineGeneration.get()}")
+                return
+            }
+            if (loadRequestId.get() != requestId) {
+                Log.d(TAG, "loadfile skipped: superseded req=$requestId latest=${loadRequestId.get()}")
+                return
+            }
             fileLoaded = false
             lastNativeError = null
-            instance.setPropertyString(PROP_HWDEC, resolveMpvHwdec(currentDecoderMode))
+            val hwdec = resolveMpvHwdec(currentDecoderMode)
+            instance.setPropertyString(PROP_HWDEC, hwdec)
             instance.setPropertyDouble(PROP_SPEED, DEFAULT_SPEED)
             instance.setPropertyBoolean(PROP_PAUSE, false)
 
             val resolved = resolvePlayableTarget(uri)
-            if (resolved == null) {
+            if (resolved is ResolveResult.Failure) {
+                Log.e(TAG, "loadfile aborted: openFd failed req=$requestId reason=${resolved.reason}")
+                cancelLoadTimeout()
                 _state.update {
                     it.copy(
-                        status = PlayerStatus.Error("Tidak dapat membuka file video terpilih."),
+                        status = PlayerStatus.Error(resolved.reason),
                         isPlaying = false,
+                        isLoading = false,
                         isBuffering = false,
                     )
                 }
                 return
             }
-            detachedFd = resolved.detachedFd
-            instance.command(arrayOf("loadfile", resolved.path, "replace"))
+            val target = resolved as ResolveResult.Success
+            detachedFd = target.detachedFd
+            Log.d(TAG, "loadfile cmd req=$requestId hwdec=$hwdec path=${target.path}")
+            instance.command(arrayOf("loadfile", target.path, "replace"))
             // Ownership transferred to libmpv via fdclose://
             detachedFd = null
+            Log.d(TAG, "loadfile accepted req=$requestId")
 
-            _state.update {
-                it.copy(
-                    mediaUri = uri,
-                    mediaTitle = title,
-                    isStream = isStream,
-                    status = PlayerStatus.Loading,
-                    isPlaying = true,
-                    playbackSpeed = DEFAULT_SPEED,
-                )
+            _state.update { current ->
+                // Do not overwrite an early Error/Ended event or a newer load request.
+                if (loadRequestId.get() != requestId ||
+                    current.status is PlayerStatus.Error ||
+                    current.status is PlayerStatus.Ended
+                ) {
+                    current
+                } else {
+                    current.copy(
+                        mediaUri = uri,
+                        mediaTitle = title,
+                        isStream = isStream,
+                        status = if (fileLoaded) PlayerStatus.Ready else PlayerStatus.Loading,
+                        isPlaying = true,
+                        isLoading = !fileLoaded,
+                        playbackSpeed = DEFAULT_SPEED,
+                    )
+                }
             }
         } catch (t: Throwable) {
+            Log.e(TAG, "loadfile failed req=$requestId", t)
+            cancelLoadTimeout()
             if (detachedFd != null) {
                 try {
                     ParcelFileDescriptor.adoptFd(detachedFd).close()
+                    Log.d(TAG, "loadfile cleaned up detached fd=$detachedFd")
                 } catch (_: Throwable) {
-                    // Best-effort FD cleanup
+                    // Best-effort FD cleanup when libmpv did not take ownership
                 }
             }
             _state.update {
                 it.copy(
                     status = PlayerStatus.Error(
-                        t.localizedMessage ?: "Gagal memuat media ke libmpv.",
+                        appendHwdecHintIfRelevant(
+                            "${t.javaClass.simpleName}: ${t.localizedMessage ?: "Gagal memuat media ke libmpv."}",
+                        ),
                     ),
                     isPlaying = false,
+                    isLoading = false,
                     isBuffering = false,
                 )
             }
         }
     }
 
-    private data class PlayableTarget(
-        val path: String,
-        val detachedFd: Int? = null,
-    )
+    private sealed class ResolveResult {
+        data class Success(val path: String, val detachedFd: Int? = null) : ResolveResult()
+        data class Failure(val reason: String) : ResolveResult()
+    }
 
-    private fun resolvePlayableTarget(uri: Uri): PlayableTarget? {
+    private fun resolvePlayableTarget(uri: Uri): ResolveResult {
         return when (uri.scheme) {
             "content" -> {
-                val context = appContext ?: return null
+                val context = appContext
+                    ?: return ResolveResult.Failure("Context aplikasi belum tersedia untuk membuka file.")
                 try {
-                    val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+                    val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                        ?: return ResolveResult.Failure(
+                            "ContentResolver mengembalikan FileDescriptor kosong untuk file ini.",
+                        )
                     val fd = pfd.detachFd()
-                    PlayableTarget(path = "fdclose://$fd", detachedFd = fd)
-                } catch (_: IOException) {
-                    PlayableTarget(path = uri.toString())
-                } catch (_: SecurityException) {
-                    null
+                    Log.d(TAG, "openFd ok authority=${uri.authority} fd=$fd -> fdclose://$fd")
+                    // libmpv takes ownership of the detached FD via fdclose:// and closes it when done.
+                    ResolveResult.Success(path = "fdclose://$fd", detachedFd = fd)
+                } catch (e: IOException) {
+                    Log.e(TAG, "openFd IOException authority=${uri.authority}", e)
+                    ResolveResult.Failure(
+                        "File video tidak dapat dibuka (${e.javaClass.simpleName}: ${e.localizedMessage ?: "file hilang atau rusak"}).",
+                    )
+                } catch (e: SecurityException) {
+                    Log.e(TAG, "openFd SecurityException authority=${uri.authority}", e)
+                    ResolveResult.Failure(
+                        "Izin akses file ditolak atau kedaluwarsa (${e.localizedMessage ?: "SecurityException"}).",
+                    )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "openFd unexpected error authority=${uri.authority}", t)
+                    ResolveResult.Failure(
+                        "Gagal membuka file (${t.javaClass.simpleName}: ${t.localizedMessage ?: "kesalahan tidak diketahui"}).",
+                    )
                 }
             }
 
-            "file" -> PlayableTarget(path = uri.path ?: uri.toString())
-            null, "" -> PlayableTarget(path = uri.toString())
-            else -> PlayableTarget(path = uri.toString())
+            "file" -> {
+                val path = uri.path ?: uri.toString()
+                Log.d(TAG, "openFd skipped: file URI")
+                ResolveResult.Success(path = path)
+            }
+
+            null, "" -> ResolveResult.Success(path = uri.toString())
+            else -> {
+                Log.d(TAG, "openFd skipped: scheme=${uri.scheme}")
+                ResolveResult.Success(path = uri.toString())
+            }
         }
     }
 
@@ -964,13 +1269,18 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun release() {
-        engineGeneration.incrementAndGet()
+        val newGen = engineGeneration.incrementAndGet()
+        activeInitGeneration.set(-1)
+        loadRequestId.incrementAndGet()
+        cancelLoadTimeout()
+        Log.d(TAG, "release newGen=$newGen hasMpv=${mpv != null}")
         val instance = mpv
         mpv = null
         initialized = false
         fileLoaded = false
         pendingMedia = null
-        attachedSurfaceRef = null
+        requestedSurfaceRef = null
+        nativeAttachedSurfaceRef = null
         lastSurfaceSize = null
         val wasAttached = surfaceAttached
         surfaceAttached = false
@@ -1005,6 +1315,7 @@ class MpvPlayerEngine : PlayerEngine {
             }
             try {
                 instance.destroy()
+                Log.d(TAG, "release destroy() done gen=${newGen - 1}")
             } catch (_: Throwable) {
                 // Ignore teardown failures
             }
@@ -1012,11 +1323,14 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     companion object {
+        private const val TAG = "MpvPlayerEngine"
         private const val DEFAULT_SPEED = 1.0
         private const val TRACK_REFRESH_DEBOUNCE_MS = 180L
         private const val TRACK_REFRESH_MIN_INTERVAL_MS = 250L
         private const val SYNC_STATE_DEBOUNCE_MS = 120L
         private const val SYNC_STATE_MIN_INTERVAL_MS = 250L
+        private const val LOCAL_LOAD_TIMEOUT_MS = 10_000L
+        private const val STREAM_LOAD_TIMEOUT_MS = 20_000L
 
         private const val PROP_PAUSE = "pause"
         private const val PROP_PAUSED_FOR_CACHE = "paused-for-cache"

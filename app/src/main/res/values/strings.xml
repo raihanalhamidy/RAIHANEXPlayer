@@ -37,6 +37,11 @@
     <string name="player_loading">Memuat video…</string>
     <string name="player_error_title">Gagal memutar video</string>
     <string name="player_error_default">Format atau URI video tidak dapat dibuka oleh engine libmpv.</string>
+    <string name="player_retry_sw_mode">Coba Mode SW</string>
+    <string name="player_error_load_timeout_local">Video terlalu lama dimuat (timeout 10 detik). File mungkin rusak, tidak didukung, atau decoder HW+ gagal memulai.</string>
+    <string name="player_error_load_timeout_stream">Stream terlalu lama merespons (timeout 20 detik). Periksa koneksi internet, URL stream, atau coba mode SW.</string>
+    <string name="player_error_hwdec_hint">Jika mode HW+ gagal memulai decoding, coba ketuk \"Coba Mode SW\".</string>
+    <string name="player_error_content_unreadable">File video tidak dapat diakses (izin akses kedaluwarsa atau file sudah dipindahkan).</string>
     <string name="player_toggle_controls">Tampilkan atau sembunyikan kontrol pemutar</string>
     <string name="player_seekbar_label">Posisi pemutaran video</string>
 

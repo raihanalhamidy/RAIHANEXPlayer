@@ -73,13 +73,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retry() {
+        retryWithDecoderMode(configuredDecoderMode)
+    }
+
+    fun retryWithDecoderMode(mode: DecoderMode) {
         val active = PlayerSessionController.activeMedia.value
         val uri = currentUri ?: active?.uri ?: return
         val title = currentTitle.ifBlank { active?.title.orEmpty() }
-        val isStream = currentIsStream || (active?.isStream == true)
+        val isStream = if (currentUri != null) currentIsStream else (active?.isStream == true)
+        configuredDecoderMode = mode
         engine.applySubtitleStyle(configuredSubtitleStyle)
-        engine.init(getApplication(), configuredDecoderMode)
-        engine.setDecoderMode(configuredDecoderMode)
+        engine.init(getApplication(), mode)
+        engine.setDecoderMode(mode)
         engine.applySubtitleStyle(configuredSubtitleStyle)
         PlayerSessionController.setActiveMedia(uri, title, isStream = isStream)
         engine.loadMedia(uri, title, isStream = isStream)

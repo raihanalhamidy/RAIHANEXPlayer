@@ -53,6 +53,7 @@ data class PlayerState(
     val mediaUri: Uri? = null,
     val isStream: Boolean = false,
     val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
     val isBuffering: Boolean = false,
     val positionSeconds: Double = 0.0,
     val durationSeconds: Double = 0.0,
