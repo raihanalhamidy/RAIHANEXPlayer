@@ -1,40 +1,86 @@
 package com.example.feature.player
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import com.example.core.data.DecoderMode
-import com.example.core.player.MpvPlayerEngine
+import com.example.core.data.SubtitleStyleSettings
+import com.example.core.player.BackgroundPlaybackService
 import com.example.core.player.PlayerEngine
+import com.example.core.player.PlayerSessionController
 import com.example.core.player.PlayerState
+import com.example.core.player.PlayerStatus
 import kotlinx.coroutines.flow.StateFlow
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val engine: PlayerEngine = MpvPlayerEngine()
+    private val engine: PlayerEngine = PlayerSessionController.engine
     val playerState: StateFlow<PlayerState> = engine.state
+    val backgroundPlayEnabled: StateFlow<Boolean> = PlayerSessionController.backgroundPlayEnabled
 
     private var currentUri: Uri? = null
     private var currentTitle: String = ""
     private var configuredDecoderMode: DecoderMode = DecoderMode.AUTO_HW
+    private var configuredSubtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings()
 
-    fun openMedia(uri: Uri, title: String, defaultDecoderMode: DecoderMode) {
+    /**
+     * Loads [uri] only if it is not already loaded/active in the shared engine.
+     * Returning from background syncs state instead of reloading from scratch.
+     */
+    fun openMediaIfNeeded(
+        uri: Uri,
+        title: String,
+        defaultDecoderMode: DecoderMode,
+        subtitleStyle: SubtitleStyleSettings,
+    ) {
         currentUri = uri
         currentTitle = title
         configuredDecoderMode = defaultDecoderMode
+        configuredSubtitleStyle = subtitleStyle
+
+        val current = engine.state.value
+        val alreadyLoadedSameMedia = current.mediaUri == uri &&
+            current.status != PlayerStatus.Idle &&
+            current.status !is PlayerStatus.Error
+
+        if (alreadyLoadedSameMedia) {
+            engine.applySubtitleStyle(subtitleStyle)
+            engine.syncPlaybackState()
+            return
+        }
+
+        engine.applySubtitleStyle(subtitleStyle)
         engine.init(getApplication(), defaultDecoderMode)
         engine.setDecoderMode(defaultDecoderMode)
+        engine.applySubtitleStyle(subtitleStyle)
+        PlayerSessionController.setActiveMedia(uri, title)
         engine.loadMedia(uri, title)
     }
 
+    fun applySubtitleStyle(style: SubtitleStyleSettings) {
+        configuredSubtitleStyle = style
+        engine.applySubtitleStyle(style)
+    }
+
+    fun syncPlaybackState() {
+        engine.syncPlaybackState()
+    }
+
     fun retry() {
-        val uri = currentUri ?: return
+        val uri = currentUri ?: PlayerSessionController.activeMedia.value?.uri ?: return
+        val title = currentTitle.ifBlank { PlayerSessionController.activeMedia.value?.title.orEmpty() }
+        engine.applySubtitleStyle(configuredSubtitleStyle)
         engine.init(getApplication(), configuredDecoderMode)
-        engine.loadMedia(uri, currentTitle)
+        engine.setDecoderMode(configuredDecoderMode)
+        engine.applySubtitleStyle(configuredSubtitleStyle)
+        PlayerSessionController.setActiveMedia(uri, title)
+        engine.loadMedia(uri, title)
     }
 
     fun attachSurface(surface: Surface, width: Int, height: Int) {
+        engine.applySubtitleStyle(configuredSubtitleStyle)
         engine.init(getApplication(), configuredDecoderMode)
         engine.attachSurface(surface, width, height)
     }
@@ -83,14 +129,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.selectSubtitleTrack(trackId)
     }
 
-    fun stopAndRelease() {
-        engine.release()
-        currentUri = null
-        currentTitle = ""
+    fun enableBackgroundPlay(context: Context) {
+        PlayerSessionController.setBackgroundPlayEnabled(true)
+        BackgroundPlaybackService.start(context.applicationContext)
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        engine.release()
+    fun disableBackgroundPlay(context: Context) {
+        PlayerSessionController.setBackgroundPlayEnabled(false)
+        BackgroundPlaybackService.stop(context.applicationContext)
+    }
+
+    fun stopAndRelease(context: Context) {
+        BackgroundPlaybackService.stop(context.applicationContext)
+        PlayerSessionController.stopAndClearSession()
+        currentUri = null
+        currentTitle = ""
     }
 }

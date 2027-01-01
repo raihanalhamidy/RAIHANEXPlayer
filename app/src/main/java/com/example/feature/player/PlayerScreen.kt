@@ -1,14 +1,20 @@
 package com.example.feature.player
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -43,6 +49,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -90,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -99,6 +107,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.data.DecoderMode
+import com.example.core.data.SubtitleStyleSettings
 import com.example.core.player.PlayerStatus
 import com.example.core.player.formatDurationSeconds
 import com.example.core.theme.JetBrainsMonoFamily
@@ -116,6 +125,7 @@ fun PlayerScreen(
     mediaTitle: String,
     seekStepSeconds: Int,
     defaultDecoderMode: DecoderMode,
+    subtitleStyle: SubtitleStyleSettings,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
 ) {
@@ -125,6 +135,7 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RaihanexTheme.colors
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val backgroundPlayEnabled by viewModel.backgroundPlayEnabled.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var trackSheetVisible by remember { mutableStateOf(false) }
@@ -132,20 +143,70 @@ fun PlayerScreen(
     var scrubProgress by remember { mutableFloatStateOf(0f) }
     var isSpeedBoosted by remember { mutableStateOf(false) }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.enableBackgroundPlay(context)
+            Toast.makeText(
+                context,
+                context.getString(R.string.player_bg_play_on_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.player_bg_play_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    val toggleBackgroundPlay: () -> Unit = {
+        if (backgroundPlayEnabled) {
+            viewModel.disableBackgroundPlay(context)
+            Toast.makeText(
+                context,
+                context.getString(R.string.player_bg_play_off_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.enableBackgroundPlay(context)
+            Toast.makeText(
+                context,
+                context.getString(R.string.player_bg_play_on_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        controlsVisible = true
+    }
+
     val exitPlayer: () -> Unit = {
         if (isSpeedBoosted) {
             isSpeedBoosted = false
             viewModel.setPlaybackSpeed(NORMAL_SPEED)
         }
-        viewModel.stopAndRelease()
+        viewModel.stopAndRelease(context)
         onBack()
     }
 
     BackHandler(enabled = !trackSheetVisible, onBack = exitPlayer)
 
-    // Load selected media with default decoder mode from DataStore
+    // Load selected media only if not already loaded in the shared session engine
     LaunchedEffect(mediaUri) {
-        viewModel.openMedia(mediaUri, mediaTitle, defaultDecoderMode)
+        viewModel.openMediaIfNeeded(mediaUri, mediaTitle, defaultDecoderMode, subtitleStyle)
+    }
+
+    // Apply subtitle styling live when changed in Settings
+    LaunchedEffect(subtitleStyle) {
+        viewModel.applySubtitleStyle(subtitleStyle)
     }
 
     // Lock fullscreen landscape orientation, keep screen awake, and hide system bars
@@ -171,15 +232,27 @@ fun PlayerScreen(
         }
     }
 
-    // Pause & reset speed automatically when app moves to background
-    DisposableEffect(lifecycleOwner) {
+    // Lifecycle sync:
+    // - ON_PAUSE: reset speed boost; pause ONLY if Background Play is OFF.
+    // - ON_RESUME: sync Play/Pause and position from libmpv without reloading.
+    DisposableEffect(lifecycleOwner, backgroundPlayEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                if (isSpeedBoosted) {
-                    isSpeedBoosted = false
-                    viewModel.setPlaybackSpeed(NORMAL_SPEED)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (isSpeedBoosted) {
+                        isSpeedBoosted = false
+                        viewModel.setPlaybackSpeed(NORMAL_SPEED)
+                    }
+                    if (!backgroundPlayEnabled) {
+                        viewModel.pause()
+                    }
                 }
-                viewModel.pause()
+
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.syncPlaybackState()
+                }
+
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -460,6 +533,44 @@ fun PlayerScreen(
                                 },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
+                        }
+                    }
+
+                    // On-demand Background Play headphone toggle (>= 48.dp touch target)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = toggleBackgroundPlay)
+                            .testTag("player_background_play_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (backgroundPlayEnabled) {
+                                colors.primaryMuted.copy(alpha = 0.96f)
+                            } else {
+                                Color.Transparent
+                            },
+                            border = if (backgroundPlayEnabled) {
+                                BorderStroke(1.dp, colors.primary)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Headphones,
+                                    contentDescription = stringResource(R.string.player_bg_play_cd),
+                                    tint = if (backgroundPlayEnabled) {
+                                        colors.primary
+                                    } else {
+                                        colors.textPrimary
+                                    },
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
                         }
                     }
 

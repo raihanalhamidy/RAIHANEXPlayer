@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.data.AppSettings
 import com.example.core.data.DecoderMode
 import com.example.core.data.SettingsRepository
+import com.example.core.data.SubtitleBackgroundColor
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -37,6 +38,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun selectDecoderMode(mode: DecoderMode) {
         viewModelScope.launch {
             repository.setDecoderMode(mode)
+        }
+    }
+
+    fun selectSubtitleBackgroundColor(color: SubtitleBackgroundColor) {
+        viewModelScope.launch {
+            repository.setSubtitleBackgroundColor(color)
+        }
+    }
+
+    fun setSubtitleBackgroundOpacity(opacityPercent: Int) {
+        viewModelScope.launch {
+            repository.setSubtitleBackgroundOpacity(opacityPercent)
+        }
+    }
+
+    fun setSubtitleAssOverride(overrideAss: Boolean) {
+        viewModelScope.launch {
+            repository.setSubtitleAssOverride(overrideAss)
         }
     }
 }

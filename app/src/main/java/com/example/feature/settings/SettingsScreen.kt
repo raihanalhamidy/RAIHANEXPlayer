@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.data.AppSettings
 import com.example.core.data.DecoderMode
+import com.example.core.data.SubtitleBackgroundColor
 import com.example.core.theme.JetBrainsMonoFamily
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.ThemePreset
@@ -69,6 +70,9 @@ fun SettingsScreen(
     onSelectThemePreset: (ThemePreset) -> Unit,
     onSelectSeekStep: (Int) -> Unit,
     onSelectDecoderMode: (DecoderMode) -> Unit,
+    onSelectSubtitleBackgroundColor: (SubtitleBackgroundColor) -> Unit,
+    onSetSubtitleBackgroundOpacity: (Int) -> Unit,
+    onSetSubtitleAssOverride: (Boolean) -> Unit,
     onOpenMenu: () -> Unit,
     onReturnToLocal: () -> Unit,
 ) {
@@ -120,6 +124,16 @@ fun SettingsScreen(
                     DecoderModeSection(
                         currentMode = settings.decoderMode,
                         onSelectMode = onSelectDecoderMode,
+                    )
+                }
+
+                // 4. Subtitle Background Customization section
+                item(key = "subtitle_style_section") {
+                    SubtitleStyleSection(
+                        subtitleStyle = settings.subtitleStyle,
+                        onSelectColor = onSelectSubtitleBackgroundColor,
+                        onOpacityChange = onSetSubtitleBackgroundOpacity,
+                        onAssOverrideChange = onSetSubtitleAssOverride,
                     )
                 }
 

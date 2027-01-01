@@ -103,6 +103,8 @@ interface PlayerEngine {
     fun setDecoderMode(mode: DecoderMode)
     fun toggleDecoderMode()
     fun setPlaybackSpeed(speed: Double)
+    fun applySubtitleStyle(style: com.example.core.data.SubtitleStyleSettings)
+    fun syncPlaybackState()
     fun refreshTracks()
     fun selectAudioTrack(trackId: Int)
     fun selectSubtitleTrack(trackId: Int?)

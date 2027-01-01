@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.data.AppSettings
+import com.example.core.player.BackgroundPlaybackService
+import com.example.core.player.PlayerSessionController
 import com.example.core.theme.RaihanexTheme
 import com.example.feature.local.LocalVideosScreen
 import com.example.feature.local.LocalVideosViewModel
@@ -77,11 +79,6 @@ enum class DrawerDestination {
     StreamIptv,
     Settings,
 }
-
-private data class ActivePlaybackRequest(
-    val uri: Uri,
-    val title: String,
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +99,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) {
+            BackgroundPlaybackService.stop(this)
+            PlayerSessionController.stopAndClearSession()
+        }
+        super.onDestroy()
+    }
 }
 
 @Composable
@@ -114,7 +119,7 @@ private fun RaihanexApp(
     val scope = rememberCoroutineScope()
 
     var currentDestination by remember { mutableStateOf(DrawerDestination.LocalVideos) }
-    var playbackRequest by remember { mutableStateOf<ActivePlaybackRequest?>(null) }
+    val activeMedia by PlayerSessionController.activeMedia.collectAsStateWithLifecycle()
 
     val localViewModel: LocalVideosViewModel = viewModel()
     val playerViewModel: PlayerViewModel = viewModel()
@@ -126,15 +131,16 @@ private fun RaihanexApp(
         scope.launch { drawerState.close() }
     }
 
-    val currentPlayback = playbackRequest
+    val currentPlayback = activeMedia
     if (currentPlayback != null) {
         PlayerScreen(
             mediaUri = currentPlayback.uri,
             mediaTitle = currentPlayback.title,
             seekStepSeconds = settings.seekStepSeconds,
             defaultDecoderMode = settings.decoderMode,
+            subtitleStyle = settings.subtitleStyle,
             viewModel = playerViewModel,
-            onBack = { playbackRequest = null },
+            onBack = { /* PlayerViewModel.stopAndRelease clears activeMedia */ },
         )
         return
     }
@@ -186,7 +192,7 @@ private fun RaihanexApp(
                                 viewModel = localViewModel,
                                 onOpenMenu = openDrawer,
                                 onPlayVideo = { uri, title ->
-                                    playbackRequest = ActivePlaybackRequest(uri = uri, title = title)
+                                    PlayerSessionController.setActiveMedia(uri, title)
                                 },
                             )
                         }
@@ -209,6 +215,15 @@ private fun RaihanexApp(
                                 },
                                 onSelectDecoderMode = { mode ->
                                     settingsViewModel.selectDecoderMode(mode)
+                                },
+                                onSelectSubtitleBackgroundColor = { color ->
+                                    settingsViewModel.selectSubtitleBackgroundColor(color)
+                                },
+                                onSetSubtitleBackgroundOpacity = { opacity ->
+                                    settingsViewModel.setSubtitleBackgroundOpacity(opacity)
+                                },
+                                onSetSubtitleAssOverride = { overrideAss ->
+                                    settingsViewModel.setSubtitleAssOverride(overrideAss)
                                 },
                                 onOpenMenu = openDrawer,
                                 onReturnToLocal = { currentDestination = DrawerDestination.LocalVideos },

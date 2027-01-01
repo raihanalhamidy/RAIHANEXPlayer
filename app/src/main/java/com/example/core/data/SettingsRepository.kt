@@ -3,6 +3,7 @@ package com.example.core.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -36,11 +37,24 @@ class SettingsRepository(private val context: Context) {
             val seekStep = (prefs[KEY_SEEK_STEP_SECONDS] ?: AppSettings.DEFAULT_SEEK_STEP_SECONDS)
                 .coerceIn(AppSettings.MIN_SEEK_STEP_SECONDS, AppSettings.MAX_SEEK_STEP_SECONDS)
             val decoderMode = DecoderMode.fromStoredKey(prefs[KEY_DECODER_MODE])
+            val subBgColor = SubtitleBackgroundColor.fromStoredKey(prefs[KEY_SUBTITLE_BG_COLOR])
+            val subBgOpacity = (prefs[KEY_SUBTITLE_BG_OPACITY]
+                ?: SubtitleStyleSettings.DEFAULT_OPACITY_PERCENT)
+                .coerceIn(
+                    SubtitleStyleSettings.MIN_OPACITY_PERCENT,
+                    SubtitleStyleSettings.MAX_OPACITY_PERCENT,
+                )
+            val subAssOverride = prefs[KEY_SUBTITLE_ASS_OVERRIDE] ?: false
 
             AppSettings(
                 themePresetId = presetId,
                 seekStepSeconds = seekStep,
                 decoderMode = decoderMode,
+                subtitleStyle = SubtitleStyleSettings(
+                    backgroundColor = subBgColor,
+                    backgroundOpacityPercent = subBgOpacity,
+                    overrideAss = subAssOverride,
+                ),
             )
         }
 
@@ -68,9 +82,45 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setSubtitleBackgroundColor(color: SubtitleBackgroundColor) {
+        context.raihanexSettingsStore.edit { prefs ->
+            prefs[KEY_SUBTITLE_BG_COLOR] = color.name
+            if (color == SubtitleBackgroundColor.TRANSPARENT) {
+                prefs[KEY_SUBTITLE_BG_OPACITY] = 0
+            } else if ((prefs[KEY_SUBTITLE_BG_OPACITY] ?: 0) == 0) {
+                prefs[KEY_SUBTITLE_BG_OPACITY] = 70
+            }
+        }
+    }
+
+    suspend fun setSubtitleBackgroundOpacity(opacityPercent: Int) {
+        val clamped = opacityPercent.coerceIn(
+            SubtitleStyleSettings.MIN_OPACITY_PERCENT,
+            SubtitleStyleSettings.MAX_OPACITY_PERCENT,
+        )
+        context.raihanexSettingsStore.edit { prefs ->
+            prefs[KEY_SUBTITLE_BG_OPACITY] = clamped
+            if (clamped > 0 &&
+                SubtitleBackgroundColor.fromStoredKey(prefs[KEY_SUBTITLE_BG_COLOR]) ==
+                SubtitleBackgroundColor.TRANSPARENT
+            ) {
+                prefs[KEY_SUBTITLE_BG_COLOR] = SubtitleBackgroundColor.BLACK.name
+            }
+        }
+    }
+
+    suspend fun setSubtitleAssOverride(overrideAss: Boolean) {
+        context.raihanexSettingsStore.edit { prefs ->
+            prefs[KEY_SUBTITLE_ASS_OVERRIDE] = overrideAss
+        }
+    }
+
     companion object {
         private val KEY_THEME_PRESET_ID = stringPreferencesKey("theme_preset_id")
         private val KEY_SEEK_STEP_SECONDS = intPreferencesKey("seek_step_seconds")
         private val KEY_DECODER_MODE = stringPreferencesKey("decoder_mode")
+        private val KEY_SUBTITLE_BG_COLOR = stringPreferencesKey("subtitle_bg_color")
+        private val KEY_SUBTITLE_BG_OPACITY = intPreferencesKey("subtitle_bg_opacity")
+        private val KEY_SUBTITLE_ASS_OVERRIDE = booleanPreferencesKey("subtitle_ass_override")
     }
 }

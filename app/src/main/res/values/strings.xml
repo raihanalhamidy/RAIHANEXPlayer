@@ -7,7 +7,7 @@
     <string name="menu_open_drawer">Buka menu navigasi</string>
     <string name="menu_close_drawer">Tutup menu navigasi</string>
     <string name="drawer_header_title">RAIHANEX Player</string>
-    <string name="drawer_header_subtitle">Tahap 2 • Kontrol &amp; Pengaturan</string>
+    <string name="drawer_header_subtitle">Tahap 3 • Background &amp; Subtitle</string>
     <string name="nav_local_videos">Video Lokal</string>
     <string name="nav_stream_iptv">Stream / IPTV</string>
     <string name="nav_settings">Pengaturan</string>
@@ -82,4 +82,24 @@
     <string name="player_speed_2x_badge">2.0×</string>
     <string name="player_rewind_dynamic_cd">Mundur %1$d detik</string>
     <string name="player_forward_dynamic_cd">Maju %1$d detik</string>
+
+    <!-- Tahap 3: Kustomisasi Background Subtitle -->
+    <string name="settings_sub_bg_title">Background Subtitle</string>
+    <string name="settings_sub_bg_desc">Sesuaikan warna latar belakang dan opasitas subtitle (.srt/.vtt) agar lebih mudah dibaca.</string>
+    <string name="settings_sub_bg_preview_text">Contoh tampilan teks subtitle</string>
+    <string name="settings_sub_bg_color_label">Warna Background</string>
+    <string name="settings_sub_bg_opacity_label">Opasitas Background</string>
+    <string name="settings_sub_bg_ass_title">Paksa background pada subtitle ASS/SSA</string>
+    <string name="settings_sub_bg_ass_desc">Nonaktifkan agar typesetting asli fansub tetap utuh (sub-ass-override=no).</string>
+
+    <!-- Tahap 3: Background Play On-Demand -->
+    <string name="player_bg_play_cd">Aktifkan atau matikan Background Play</string>
+    <string name="player_bg_play_on_toast">Background Play aktif — audio tetap berjalan di latar belakang.</string>
+    <string name="player_bg_play_off_toast">Background Play dimatikan.</string>
+    <string name="player_bg_play_permission_denied">Izin notifikasi diperlukan untuk menjalankan Background Play.</string>
+    <string name="bg_notification_channel_name">Pemutaran Latar Belakang</string>
+    <string name="bg_notification_channel_desc">Kontrol audio saat Background Play diaktifkan oleh pengguna.</string>
+    <string name="bg_notification_playing">Sedang memutar di latar belakang</string>
+    <string name="bg_notification_paused">Dijeda</string>
+    <string name="bg_notification_action_stop">Stop</string>
 </resources>

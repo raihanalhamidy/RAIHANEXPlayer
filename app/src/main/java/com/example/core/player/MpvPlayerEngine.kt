@@ -4,37 +4,141 @@ import android.content.Context
 import android.net.Uri
 import android.view.Surface
 import com.example.core.data.DecoderMode
+import com.example.core.data.SubtitleStyleSettings
 import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONArray
 import java.io.IOException
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * libmpv-backed implementation of [PlayerEngine] using dev.jdtech.mpv:libmpv.
- * Supports dynamic HW/SW decoder switching, Audio & Subtitle track selection,
- * temporary playback speed control (Hold-to-Speed 2.0x), and fdclose:// URI handling.
+ * ANR-free, deadlock-free libmpv implementation of [PlayerEngine].
+ *
+ * Threading design:
+ * - ALL blocking libmpv calls (init, command, loadfile, setProperty, getProperty,
+ *   JSON track-list parsing, destroy) run sequentially on a dedicated background
+ *   single-thread dispatcher ([mpvDispatcher]).
+ * - NO Kotlin lock is ever held while invoking native [MPVLib] methods or inside
+ *   [MPVLib.EventObserver] / [MPVLib.LogObserver] callbacks.
+ * - Observer callbacks ONLY update lock-free [StateFlow] state or emit into
+ *   debounced/throttled [MutableSharedFlow] triggers, eliminating any lock-order
+ *   inversion deadlock between libmpv's event thread and Android's Main Thread.
  */
+@OptIn(FlowPreview::class)
 class MpvPlayerEngine : PlayerEngine {
 
-    private val lock = Any()
+    private val mpvDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "raihanex-mpv-worker").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    private val mpvScope = CoroutineScope(SupervisorJob() + mpvDispatcher)
+
+    @Volatile
     private var appContext: Context? = null
+
+    @Volatile
     private var mpv: MPVLib? = null
+
+    @Volatile
     private var initialized = false
+
+    private val initInProgress = AtomicBoolean(false)
+
+    @Volatile
+    private var fileLoaded = false
+
+    @Volatile
     private var surfaceAttached = false
-    private var pendingMedia: Pair<Uri, String>? = null
+
+    @Volatile
+    private var attachedSurfaceRef: WeakReference<Surface>? = null
+
+    @Volatile
+    private var voActive = false
+
+    @Volatile
     private var lastSurfaceSize: Pair<Int, Int>? = null
+
+    @Volatile
+    private var pendingMedia: Pair<Uri, String>? = null
+
+    @Volatile
     private var lastNativeError: String? = null
+
+    @Volatile
     private var currentDecoderMode: DecoderMode = DecoderMode.AUTO_HW
+
+    @Volatile
+    private var currentSubtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings()
+
+    private val lastSyncTimestampMs = AtomicLong(0L)
+    private val lastTrackRefreshTimestampMs = AtomicLong(0L)
+
+    // Non-blocking triggers emitted from EventObserver / UI thread
+    private val trackRefreshTrigger = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val syncStateTrigger = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    init {
+        // Debounced track-list JSON refresh on mpv worker thread
+        mpvScope.launch {
+            trackRefreshTrigger
+                .debounce(TRACK_REFRESH_DEBOUNCE_MS)
+                .collect {
+                    val instance = mpv ?: return@collect
+                    if (!fileLoaded) return@collect
+                    val now = System.currentTimeMillis()
+                    val prev = lastTrackRefreshTimestampMs.get()
+                    if (now - prev < TRACK_REFRESH_MIN_INTERVAL_MS) return@collect
+                    lastTrackRefreshTimestampMs.set(now)
+                    refreshTracksOnWorker(instance)
+                }
+        }
+
+        // Throttled playback state sync on mpv worker thread
+        mpvScope.launch {
+            syncStateTrigger
+                .debounce(SYNC_STATE_DEBOUNCE_MS)
+                .collect {
+                    val instance = mpv ?: return@collect
+                    if (!fileLoaded) return@collect
+                    val now = System.currentTimeMillis()
+                    val prev = lastSyncTimestampMs.get()
+                    if (now - prev < SYNC_STATE_MIN_INTERVAL_MS) return@collect
+                    lastSyncTimestampMs.set(now)
+                    syncPlaybackStateOnWorker(instance)
+                }
+        }
+    }
+
+    // EventObserver NEVER acquires locks and NEVER invokes native mpv getters/setters.
     private val eventObserver = object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    fileLoaded = false
                     lastNativeError = null
                     _state.update {
                         it.copy(
@@ -50,10 +154,12 @@ class MpvPlayerEngine : PlayerEngine {
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    fileLoaded = true
                     _state.update {
                         it.copy(status = PlayerStatus.Ready, isBuffering = false)
                     }
-                    refreshTracks()
+                    trackRefreshTrigger.tryEmit(Unit)
+                    syncStateTrigger.tryEmit(Unit)
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
@@ -63,12 +169,15 @@ class MpvPlayerEngine : PlayerEngine {
                             isBuffering = false,
                         )
                     }
-                    refreshTracks()
+                    if (fileLoaded) {
+                        trackRefreshTrigger.tryEmit(Unit)
+                    }
                 }
             }
         }
 
         override fun eventEndFile(reason: Int, error: Int) {
+            fileLoaded = false
             when (reason) {
                 MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF -> {
                     _state.update {
@@ -140,7 +249,9 @@ class MpvPlayerEngine : PlayerEngine {
                 }
 
                 PROP_TRACK_LIST_COUNT -> {
-                    refreshTracks()
+                    if (fileLoaded && value > 0L) {
+                        trackRefreshTrigger.tryEmit(Unit)
+                    }
                 }
             }
         }
@@ -148,7 +259,7 @@ class MpvPlayerEngine : PlayerEngine {
         override fun eventProperty(property: String, value: String) {
             when (property) {
                 PROP_HWDEC_CURRENT -> {
-                    val label = value.ifBlank { currentDecoderMode.mpvValue }
+                    val label = value.ifBlank { resolveMpvHwdec(currentDecoderMode) }
                     _state.update { it.copy(activeHwdec = label) }
                 }
 
@@ -176,58 +287,90 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun init(context: Context, defaultDecoderMode: DecoderMode) {
-        synchronized(lock) {
-            if (initialized) {
-                return
-            }
-            currentDecoderMode = defaultDecoderMode
-            val applicationContext = context.applicationContext
-            appContext = applicationContext
+        val applicationContext = context.applicationContext
+        appContext = applicationContext
+        currentDecoderMode = defaultDecoderMode
 
+        if (initialized || !initInProgress.compareAndSet(false, true)) {
+            return
+        }
+
+        mpvScope.launch {
             try {
-                val instance = MPVLib.create(applicationContext)
-                    ?: throw IllegalStateException("Gagal membuat instance native libmpv.")
-                configureOptions(instance, defaultDecoderMode)
-                instance.init()
-                registerObservers(instance)
-                mpv = instance
-                initialized = true
-                _state.update {
-                    it.copy(
-                        status = if (it.status is PlayerStatus.Error) PlayerStatus.Idle else it.status,
-                        decoderMode = defaultDecoderMode,
-                        activeHwdec = defaultDecoderMode.mpvValue,
-                        playbackSpeed = DEFAULT_SPEED,
-                    )
-                }
-            } catch (t: Throwable) {
-                mpv = null
-                initialized = false
-                _state.update {
-                    it.copy(
-                        status = PlayerStatus.Error(
-                            t.localizedMessage
-                                ?: "Library native libmpv tidak tersedia pada perangkat ini (membutuhkan ABI arm64-v8a).",
-                        ),
-                        isPlaying = false,
-                        isBuffering = false,
-                        decoderMode = defaultDecoderMode,
-                        activeHwdec = defaultDecoderMode.mpvValue,
-                    )
-                }
+                initOnWorker(applicationContext, defaultDecoderMode)
+            } finally {
+                initInProgress.set(false)
             }
         }
     }
 
+    private fun initOnWorker(applicationContext: Context, defaultDecoderMode: DecoderMode) {
+        if (initialized && mpv != null) return
+
+        try {
+            val instance = MPVLib.create(applicationContext)
+                ?: throw IllegalStateException("Gagal membuat instance native libmpv.")
+            configureOptions(instance, defaultDecoderMode)
+            instance.init()
+            registerObservers(instance)
+            mpv = instance
+            initialized = true
+            voActive = false
+            _state.update {
+                it.copy(
+                    status = if (it.status is PlayerStatus.Error) PlayerStatus.Idle else it.status,
+                    decoderMode = defaultDecoderMode,
+                    activeHwdec = resolveMpvHwdec(defaultDecoderMode),
+                    playbackSpeed = DEFAULT_SPEED,
+                )
+            }
+
+            // If a Surface arrived before init finished, attach & configure VO now on worker thread
+            val surface = attachedSurfaceRef?.get()
+            if (surface != null && surface.isValid) {
+                val size = lastSurfaceSize
+                attachAndActivateSurfaceOnWorker(instance, surface, size?.first ?: 0, size?.second ?: 0)
+            } else {
+                // If media arrived early, keep it pending until surfaceCreated binds a valid Surface
+            }
+        } catch (t: Throwable) {
+            mpv = null
+            initialized = false
+            voActive = false
+            _state.update {
+                it.copy(
+                    status = PlayerStatus.Error(
+                        t.localizedMessage
+                            ?: "Library native libmpv tidak tersedia pada perangkat ini (membutuhkan ABI arm64-v8a).",
+                    ),
+                    isPlaying = false,
+                    isBuffering = false,
+                    decoderMode = defaultDecoderMode,
+                    activeHwdec = resolveMpvHwdec(defaultDecoderMode),
+                )
+            }
+        }
+    }
+
+    private fun resolveMpvHwdec(mode: DecoderMode): String {
+        return when (mode) {
+            DecoderMode.AUTO_HW -> HWDEC_MEDIACODEC_COPY
+            DecoderMode.SOFTWARE -> DecoderMode.SOFTWARE.mpvValue
+        }
+    }
+
     private fun configureOptions(instance: MPVLib, defaultDecoderMode: DecoderMode) {
-        // Video output & hardware/software decoding default
-        instance.setOptionString("vo", "gpu")
+        // Start with vo=null until attachSurface provides a valid Surface/ANativeWindow on worker thread.
+        instance.setOptionString("vo", "null")
         instance.setOptionString("gpu-context", "android")
+        instance.setOptionString("gpu-api", "opengl")
         instance.setOptionString("opengl-es", "yes")
-        instance.setOptionString(PROP_HWDEC, defaultDecoderMode.mpvValue)
+        instance.setOptionString("gpu-debug", "no")
+        instance.setOptionString("opengl-pbo", "no")
+        instance.setOptionString(PROP_HWDEC, resolveMpvHwdec(defaultDecoderMode))
         instance.setOptionString("hwdec-codecs", "all")
         instance.setOptionString("video-sync", "audio")
-        instance.setOptionString("force-window", "yes")
+        instance.setOptionString("force-window", "no")
 
         // Audio output
         instance.setOptionString("ao", "audiotrack,opensles")
@@ -240,6 +383,15 @@ class MpvPlayerEngine : PlayerEngine {
         instance.setOptionString("demuxer-max-back-bytes", "16777216") // 16 MiB
         instance.setOptionString("sub-auto", "fuzzy")
         instance.setOptionString("profile", "fast")
+
+        // Subtitle styling defaults
+        val style = currentSubtitleStyle
+        instance.setOptionString(PROP_SUB_BACK_COLOR, style.mpvSubBackColor)
+        instance.setOptionString(PROP_SUB_ASS_OVERRIDE, style.mpvAssOverride)
+        instance.setOptionString(
+            PROP_SUB_BORDER_STYLE,
+            if (style.hasVisibleBackground) BORDER_STYLE_BOX else BORDER_STYLE_OUTLINE,
+        )
     }
 
     private fun registerObservers(instance: MPVLib) {
@@ -262,42 +414,83 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun attachSurface(surface: Surface, width: Int, height: Int) {
-        synchronized(lock) {
-            val instance = mpv ?: return
-            if (!surface.isValid) return
+        if (!surface.isValid) return
 
-            try {
+        val existing = attachedSurfaceRef?.get()
+        if (existing === surface && surfaceAttached) {
+            if (width > 0 && height > 0) {
+                onSurfaceChanged(width, height)
+            }
+            return
+        }
+
+        attachedSurfaceRef = WeakReference(surface)
+        if (width > 0 && height > 0) {
+            lastSurfaceSize = width to height
+        }
+
+        // Dispatch ALL native MPVLib surface attachment & VO activation off the Main Thread
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            if (!surface.isValid) return@launch
+            // Ensure this is still the latest requested surface
+            if (attachedSurfaceRef?.get() !== surface) return@launch
+            attachAndActivateSurfaceOnWorker(instance, surface, width, height)
+        }
+    }
+
+    private fun attachAndActivateSurfaceOnWorker(
+        instance: MPVLib,
+        surface: Surface,
+        width: Int,
+        height: Int,
+    ) {
+        try {
+            val isSameSurface = surfaceAttached && attachedSurfaceRef?.get() === surface && voActive
+            if (!isSameSurface) {
                 instance.attachSurface(surface)
                 surfaceAttached = true
-                if (width > 0 && height > 0) {
-                    lastSurfaceSize = width to height
-                    instance.setPropertyString("android-surface-size", "${width}x${height}")
-                }
-                instance.setPropertyString("vo", "gpu")
+            }
 
-                val pending = pendingMedia
-                if (pending != null) {
-                    pendingMedia = null
-                    loadMediaInternal(instance, pending.first, pending.second)
-                }
-            } catch (t: Throwable) {
-                _state.update {
-                    it.copy(
-                        status = PlayerStatus.Error(
-                            t.localizedMessage ?: "Gagal mengaitkan permukaan render video.",
-                        ),
-                    )
-                }
+            if (width > 0 && height > 0) {
+                lastSurfaceSize = width to height
+                instance.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+
+            // Activate vo=gpu only once per attach lifecycle (avoid forcing synchronous re-init)
+            if (!voActive) {
+                instance.setPropertyString(PROP_HWDEC, resolveMpvHwdec(currentDecoderMode))
+                instance.setPropertyString("vo", "gpu")
+                voActive = true
+            }
+
+            val pending = pendingMedia
+            if (pending != null) {
+                pendingMedia = null
+                loadMediaOnWorker(instance, pending.first, pending.second)
+            } else if (fileLoaded) {
+                syncStateTrigger.tryEmit(Unit)
+            }
+        } catch (t: Throwable) {
+            voActive = false
+            _state.update {
+                it.copy(
+                    status = PlayerStatus.Error(
+                        t.localizedMessage ?: "Gagal mengaitkan permukaan render video.",
+                    ),
+                )
             }
         }
     }
 
     override fun onSurfaceChanged(width: Int, height: Int) {
-        synchronized(lock) {
-            val instance = mpv ?: return
-            if (!surfaceAttached || width <= 0 || height <= 0) return
-            if (lastSurfaceSize == (width to height)) return
-            lastSurfaceSize = width to height
+        if (width <= 0 || height <= 0) return
+        if (lastSurfaceSize == (width to height)) return
+        lastSurfaceSize = width to height
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            if (!surfaceAttached) return@launch
             try {
                 instance.setPropertyString("android-surface-size", "${width}x${height}")
             } catch (_: Throwable) {
@@ -307,53 +500,70 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun detachSurface() {
-        synchronized(lock) {
-            val instance = mpv ?: return
-            if (!surfaceAttached) return
-            try {
-                instance.setPropertyString("vo", "null")
-                instance.detachSurface()
-            } catch (_: Throwable) {
-                // Surface might already be invalid during teardown
-            } finally {
-                surfaceAttached = false
-                lastSurfaceSize = null
+        attachedSurfaceRef = null
+        lastSurfaceSize = null
+        val wasAttached = surfaceAttached
+        surfaceAttached = false
+        voActive = false
+
+        if (!wasAttached) return
+
+        // Non-blocking detach: move vo=null off Main Thread to prevent ANR on surfaceDestroyed.
+        // Only call detachSurface() directly if it doesn't hold a Kotlin lock.
+        val instance = mpv ?: return
+        try {
+            instance.detachSurface()
+        } catch (_: Throwable) {
+            // Surface may already be released
+        }
+        mpvScope.launch {
+            val current = mpv ?: return@launch
+            if (!surfaceAttached) {
+                try {
+                    current.setPropertyString("vo", "null")
+                } catch (_: Throwable) {
+                    // Ignore if shutting down
+                }
             }
         }
     }
 
     override fun loadMedia(uri: Uri, title: String) {
-        synchronized(lock) {
-            _state.update {
-                it.copy(
-                    status = PlayerStatus.Loading,
-                    mediaUri = uri,
-                    mediaTitle = title,
-                    positionSeconds = 0.0,
-                    durationSeconds = 0.0,
-                    bufferedSeconds = 0.0,
-                    videoWidth = 0,
-                    videoHeight = 0,
-                    playbackSpeed = DEFAULT_SPEED,
-                    audioTracks = emptyList(),
-                    subtitleTracks = emptyList(),
-                    selectedAudioTrackId = null,
-                    selectedSubtitleTrackId = null,
-                    isBuffering = true,
-                )
-            }
+        fileLoaded = false
+        _state.update {
+            it.copy(
+                status = PlayerStatus.Loading,
+                mediaUri = uri,
+                mediaTitle = title,
+                positionSeconds = 0.0,
+                durationSeconds = 0.0,
+                bufferedSeconds = 0.0,
+                videoWidth = 0,
+                videoHeight = 0,
+                playbackSpeed = DEFAULT_SPEED,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                selectedAudioTrackId = null,
+                selectedSubtitleTrackId = null,
+                isBuffering = true,
+            )
+        }
 
-            val instance = mpv
-            if (instance == null || !surfaceAttached) {
-                pendingMedia = uri to title
-                return
-            }
+        pendingMedia = uri to title
 
-            loadMediaInternal(instance, uri, title)
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            if (!surfaceAttached || !voActive) {
+                // Keep pendingMedia until attachAndActivateSurfaceOnWorker runs
+                return@launch
+            }
+            val pending = pendingMedia ?: return@launch
+            pendingMedia = null
+            loadMediaOnWorker(instance, pending.first, pending.second)
         }
     }
 
-    private fun loadMediaInternal(instance: MPVLib, uri: Uri, title: String) {
+    private fun loadMediaOnWorker(instance: MPVLib, uri: Uri, title: String) {
         val resolvedTarget = resolvePlayablePath(uri)
         if (resolvedTarget == null) {
             _state.update {
@@ -367,8 +577,9 @@ class MpvPlayerEngine : PlayerEngine {
         }
 
         try {
+            fileLoaded = false
             lastNativeError = null
-            instance.setPropertyString(PROP_HWDEC, currentDecoderMode.mpvValue)
+            instance.setPropertyString(PROP_HWDEC, resolveMpvHwdec(currentDecoderMode))
             instance.setPropertyDouble(PROP_SPEED, DEFAULT_SPEED)
             instance.setPropertyBoolean(PROP_PAUSE, false)
             instance.command(arrayOf("loadfile", resolvedTarget, "replace"))
@@ -416,14 +627,14 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun play() {
-        synchronized(lock) {
-            val instance = mpv ?: return
+        _state.update { it.copy(isPlaying = true) }
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
                 if (_state.value.status is PlayerStatus.Ended) {
                     instance.command(arrayOf("seek", "0", "absolute"))
                 }
                 instance.setPropertyBoolean(PROP_PAUSE, false)
-                _state.update { it.copy(isPlaying = true) }
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
@@ -431,11 +642,11 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun pause() {
-        synchronized(lock) {
-            val instance = mpv ?: return
+        _state.update { it.copy(isPlaying = false) }
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
                 instance.setPropertyBoolean(PROP_PAUSE, true)
-                _state.update { it.copy(isPlaying = false) }
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
@@ -447,15 +658,17 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun seekBy(deltaSeconds: Double) {
-        synchronized(lock) {
-            val instance = mpv ?: return
+        val duration = _state.value.durationSeconds
+        val estimated = (_state.value.positionSeconds + deltaSeconds).let { pos ->
+            if (duration > 0.0) pos.coerceIn(0.0, duration) else pos.coerceAtLeast(0.0)
+        }
+        _state.update { it.copy(positionSeconds = estimated) }
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            if (!fileLoaded) return@launch
             try {
                 instance.command(arrayOf("seek", deltaSeconds.toString(), "relative"))
-                val duration = _state.value.durationSeconds
-                val estimated = (_state.value.positionSeconds + deltaSeconds).let { pos ->
-                    if (duration > 0.0) pos.coerceIn(0.0, duration) else pos.coerceAtLeast(0.0)
-                }
-                _state.update { it.copy(positionSeconds = estimated) }
             } catch (_: Throwable) {
                 // Ignore transient seek errors
             }
@@ -463,22 +676,24 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun seekTo(positionSeconds: Double) {
-        synchronized(lock) {
-            val instance = mpv ?: return
-            val duration = _state.value.durationSeconds
-            val clamped = if (duration > 0.0) {
-                positionSeconds.coerceIn(0.0, duration)
-            } else {
-                positionSeconds.coerceAtLeast(0.0)
-            }
+        val duration = _state.value.durationSeconds
+        val clamped = if (duration > 0.0) {
+            positionSeconds.coerceIn(0.0, duration)
+        } else {
+            positionSeconds.coerceAtLeast(0.0)
+        }
+        _state.update {
+            it.copy(
+                positionSeconds = clamped,
+                status = if (it.status is PlayerStatus.Ended) PlayerStatus.Ready else it.status,
+            )
+        }
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            if (!fileLoaded) return@launch
             try {
                 instance.command(arrayOf("seek", clamped.toString(), "absolute"))
-                _state.update {
-                    it.copy(
-                        positionSeconds = clamped,
-                        status = if (it.status is PlayerStatus.Ended) PlayerStatus.Ready else it.status,
-                    )
-                }
             } catch (_: Throwable) {
                 // Ignore transient seek errors
             }
@@ -486,17 +701,21 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun setDecoderMode(mode: DecoderMode) {
-        synchronized(lock) {
-            currentDecoderMode = mode
-            _state.update {
-                it.copy(
-                    decoderMode = mode,
-                    activeHwdec = mode.mpvValue,
-                )
-            }
-            val instance = mpv ?: return
+        val prev = currentDecoderMode
+        currentDecoderMode = mode
+        val resolved = resolveMpvHwdec(mode)
+        _state.update {
+            it.copy(
+                decoderMode = mode,
+                activeHwdec = resolved,
+            )
+        }
+        if (prev == mode && !initialized) return
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
-                instance.setPropertyString(PROP_HWDEC, mode.mpvValue)
+                instance.setPropertyString(PROP_HWDEC, resolved)
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
@@ -514,97 +733,154 @@ class MpvPlayerEngine : PlayerEngine {
 
     override fun setPlaybackSpeed(speed: Double) {
         val clamped = speed.coerceIn(0.25, 4.0)
-        synchronized(lock) {
-            val instance = mpv ?: return
+        _state.update { it.copy(playbackSpeed = clamped) }
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
                 instance.setPropertyDouble(PROP_SPEED, clamped)
-                _state.update { it.copy(playbackSpeed = clamped) }
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
         }
     }
 
-    override fun refreshTracks() {
-        synchronized(lock) {
-            val instance = mpv ?: return
+    override fun applySubtitleStyle(style: SubtitleStyleSettings) {
+        if (currentSubtitleStyle == style && !initialized) return
+        currentSubtitleStyle = style
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
-                val count = instance.getPropertyInt(PROP_TRACK_LIST_COUNT) ?: 0
-                val audio = mutableListOf<MediaTrack>()
-                val subs = mutableListOf<MediaTrack>()
-                var selectedAudioId: Int? = null
-                var selectedSubId: Int? = null
-
-                for (i in 0 until count) {
-                    val typeStr = instance.getPropertyString("track-list/$i/type") ?: continue
-                    val id = instance.getPropertyInt("track-list/$i/id") ?: continue
-                    val title = instance.getPropertyString("track-list/$i/title").orEmpty()
-                    val lang = instance.getPropertyString("track-list/$i/lang").orEmpty()
-                    val codec = instance.getPropertyString("track-list/$i/codec").orEmpty()
-                    val selected = instance.getPropertyBoolean("track-list/$i/selected") ?: false
-                    val isDefault = instance.getPropertyBoolean("track-list/$i/default") ?: false
-                    val isExternal = instance.getPropertyBoolean("track-list/$i/external") ?: false
-
-                    when (typeStr) {
-                        "audio" -> {
-                            if (selected) selectedAudioId = id
-                            audio.add(
-                                MediaTrack(
-                                    id = id,
-                                    type = TrackType.AUDIO,
-                                    title = title,
-                                    lang = lang,
-                                    codec = codec,
-                                    selected = selected,
-                                    isDefault = isDefault,
-                                    isExternal = isExternal,
-                                ),
-                            )
-                        }
-
-                        "sub" -> {
-                            if (selected) selectedSubId = id
-                            subs.add(
-                                MediaTrack(
-                                    id = id,
-                                    type = TrackType.SUBTITLE,
-                                    title = title,
-                                    lang = lang,
-                                    codec = codec,
-                                    selected = selected,
-                                    isDefault = isDefault,
-                                    isExternal = isExternal,
-                                ),
-                            )
-                        }
-                    }
-                }
-
-                _state.update {
-                    it.copy(
-                        audioTracks = audio,
-                        subtitleTracks = subs,
-                        selectedAudioTrackId = selectedAudioId,
-                        selectedSubtitleTrackId = selectedSubId,
-                    )
-                }
+                instance.setPropertyString(PROP_SUB_BACK_COLOR, style.mpvSubBackColor)
+                instance.setPropertyString(PROP_SUB_ASS_OVERRIDE, style.mpvAssOverride)
+                instance.setPropertyString(
+                    PROP_SUB_BORDER_STYLE,
+                    if (style.hasVisibleBackground) BORDER_STYLE_BOX else BORDER_STYLE_OUTLINE,
+                )
             } catch (_: Throwable) {
-                // Ignore if tracks are transiently unavailable during file swap
+                // Ignore if engine is releasing
             }
         }
     }
 
+    override fun syncPlaybackState() {
+        if (!fileLoaded) return
+        syncStateTrigger.tryEmit(Unit)
+    }
+
+    private fun syncPlaybackStateOnWorker(instance: MPVLib) {
+        if (!fileLoaded) return
+        try {
+            val paused = instance.getPropertyBoolean(PROP_PAUSE)
+            val timePos = instance.getPropertyDouble(PROP_TIME_POS)
+            val duration = instance.getPropertyDouble(PROP_DURATION)
+            val speed = instance.getPropertyDouble(PROP_SPEED)
+            val hwdec = instance.getPropertyString(PROP_HWDEC_CURRENT)
+
+            _state.update { current ->
+                current.copy(
+                    isPlaying = paused?.let { !it } ?: current.isPlaying,
+                    positionSeconds = timePos?.coerceAtLeast(0.0) ?: current.positionSeconds,
+                    durationSeconds = duration?.coerceAtLeast(0.0) ?: current.durationSeconds,
+                    playbackSpeed = speed?.coerceIn(0.25, 4.0) ?: current.playbackSpeed,
+                    activeHwdec = hwdec?.takeIf { it.isNotBlank() } ?: current.activeHwdec,
+                )
+            }
+        } catch (_: Throwable) {
+            // Ignore transient property query errors
+        }
+    }
+
+    override fun refreshTracks() {
+        if (!fileLoaded) return
+        trackRefreshTrigger.tryEmit(Unit)
+    }
+
+    private fun refreshTracksOnWorker(instance: MPVLib) {
+        if (!fileLoaded) return
+        try {
+            // Single JSON read avoids libmpv "property unavailable" errors on optional fields.
+            val rawJson = instance.getPropertyString(PROP_TRACK_LIST) ?: return
+            val trackArray = JSONArray(rawJson)
+            val audio = mutableListOf<MediaTrack>()
+            val subs = mutableListOf<MediaTrack>()
+            var selectedAudioId: Int? = null
+            var selectedSubId: Int? = null
+
+            for (i in 0 until trackArray.length()) {
+                val obj = trackArray.optJSONObject(i) ?: continue
+                val typeStr = obj.optString("type", "")
+                if (typeStr != "audio" && typeStr != "sub") continue
+                val id = obj.optInt("id", -1)
+                if (id < 0) continue
+
+                val title = obj.optString("title", "")
+                val lang = obj.optString("lang", "")
+                val codec = obj.optString("codec", "")
+                val selected = obj.optBoolean("selected", false)
+                val isDefault = obj.optBoolean("default", false)
+                val isExternal = obj.optBoolean("external", false)
+
+                when (typeStr) {
+                    "audio" -> {
+                        if (selected) selectedAudioId = id
+                        audio.add(
+                            MediaTrack(
+                                id = id,
+                                type = TrackType.AUDIO,
+                                title = title,
+                                lang = lang,
+                                codec = codec,
+                                selected = selected,
+                                isDefault = isDefault,
+                                isExternal = isExternal,
+                            ),
+                        )
+                    }
+
+                    "sub" -> {
+                        if (selected) selectedSubId = id
+                        subs.add(
+                            MediaTrack(
+                                id = id,
+                                type = TrackType.SUBTITLE,
+                                title = title,
+                                lang = lang,
+                                codec = codec,
+                                selected = selected,
+                                isDefault = isDefault,
+                                isExternal = isExternal,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    audioTracks = audio,
+                    subtitleTracks = subs,
+                    selectedAudioTrackId = selectedAudioId,
+                    selectedSubtitleTrackId = selectedSubId,
+                )
+            }
+        } catch (_: Throwable) {
+            // Ignore if tracks are transiently unavailable during file swap
+        }
+    }
+
     override fun selectAudioTrack(trackId: Int) {
-        synchronized(lock) {
-            val instance = mpv ?: return
+        _state.update { current ->
+            current.copy(
+                selectedAudioTrackId = trackId,
+                audioTracks = current.audioTracks.map { it.copy(selected = it.id == trackId) },
+            )
+        }
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
                 instance.setPropertyString(PROP_AID, trackId.toString())
-                _state.update { current ->
-                    current.copy(
-                        selectedAudioTrackId = trackId,
-                        audioTracks = current.audioTracks.map { it.copy(selected = it.id == trackId) },
-                    )
-                }
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
@@ -612,16 +888,16 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun selectSubtitleTrack(trackId: Int?) {
-        synchronized(lock) {
-            val instance = mpv ?: return
+        _state.update { current ->
+            current.copy(
+                selectedSubtitleTrackId = trackId,
+                subtitleTracks = current.subtitleTracks.map { it.copy(selected = it.id == trackId) },
+            )
+        }
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
             try {
                 instance.setPropertyString(PROP_SID, trackId?.toString() ?: "no")
-                _state.update { current ->
-                    current.copy(
-                        selectedSubtitleTrackId = trackId,
-                        subtitleTracks = current.subtitleTracks.map { it.copy(selected = it.id == trackId) },
-                    )
-                }
             } catch (_: Throwable) {
                 // Ignore if engine is releasing
             }
@@ -629,27 +905,39 @@ class MpvPlayerEngine : PlayerEngine {
     }
 
     override fun release() {
-        synchronized(lock) {
-            val instance = mpv ?: return
-            mpv = null
-            initialized = false
-            pendingMedia = null
+        val instance = mpv
+        mpv = null
+        initialized = false
+        fileLoaded = false
+        pendingMedia = null
+        attachedSurfaceRef = null
+        lastSurfaceSize = null
+        val wasAttached = surfaceAttached
+        surfaceAttached = false
+        voActive = false
 
+        if (instance == null) return
+
+        // Detach observers immediately on caller side without holding any lock
+        try {
+            instance.removeObserver(eventObserver)
+            instance.removeLogObserver(logObserver)
+        } catch (_: Throwable) {
+            // Ignore teardown errors
+        }
+
+        // Release surface and native instance strictly on single-threaded mpv worker
+        // so Main Thread never blocks and subsequent init() runs FIFO after destroy().
+        mpvScope.launch {
             try {
-                if (surfaceAttached) {
+                if (wasAttached) {
                     instance.setPropertyString("vo", "null")
                     instance.detachSurface()
                 }
             } catch (_: Throwable) {
                 // Ignore teardown failures
-            } finally {
-                surfaceAttached = false
-                lastSurfaceSize = null
             }
-
             try {
-                instance.removeObserver(eventObserver)
-                instance.removeLogObserver(logObserver)
                 instance.destroy()
             } catch (_: Throwable) {
                 // Ignore teardown failures
@@ -659,6 +947,10 @@ class MpvPlayerEngine : PlayerEngine {
 
     companion object {
         private const val DEFAULT_SPEED = 1.0
+        private const val TRACK_REFRESH_DEBOUNCE_MS = 180L
+        private const val TRACK_REFRESH_MIN_INTERVAL_MS = 250L
+        private const val SYNC_STATE_DEBOUNCE_MS = 120L
+        private const val SYNC_STATE_MIN_INTERVAL_MS = 250L
 
         private const val PROP_PAUSE = "pause"
         private const val PROP_PAUSED_FOR_CACHE = "paused-for-cache"
@@ -670,8 +962,15 @@ class MpvPlayerEngine : PlayerEngine {
         private const val PROP_VIDEO_HEIGHT = "video-params/h"
         private const val PROP_HWDEC = "hwdec"
         private const val PROP_HWDEC_CURRENT = "hwdec-current"
+        private const val HWDEC_MEDIACODEC_COPY = "mediacodec-copy"
+        private const val PROP_TRACK_LIST = "track-list"
         private const val PROP_TRACK_LIST_COUNT = "track-list/count"
         private const val PROP_AID = "aid"
         private const val PROP_SID = "sid"
+        private const val PROP_SUB_BACK_COLOR = "sub-back-color"
+        private const val PROP_SUB_ASS_OVERRIDE = "sub-ass-override"
+        private const val PROP_SUB_BORDER_STYLE = "sub-border-style"
+        private const val BORDER_STYLE_BOX = "opaque-box"
+        private const val BORDER_STYLE_OUTLINE = "outline-and-shadow"
     }
 }
