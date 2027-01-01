@@ -32,7 +32,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
@@ -47,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -62,6 +62,7 @@ import com.example.core.theme.JetBrainsMonoFamily
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.ThemePreset
 import com.example.core.theme.ThemePresets
+import com.example.core.theme.raihanexTextFieldColors
 import com.example.feature.local.RaihanexTopBar
 
 @Composable
@@ -146,7 +147,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
+internal fun SettingsSectionCard(
     icon: ImageVector,
     title: String,
     description: String,
@@ -366,15 +367,8 @@ private fun SeekStepSection(
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(onDone = { applyCustomValue() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.outline,
-                        focusedLabelColor = colors.primary,
-                        unfocusedLabelColor = colors.textSecondary,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = colors.primary,
-                        errorBorderColor = colors.error,
+                    colors = raihanexTextFieldColors(
+                        containerColor = Color.Transparent,
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier

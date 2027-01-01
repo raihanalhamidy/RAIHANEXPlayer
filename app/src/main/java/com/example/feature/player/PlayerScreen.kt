@@ -123,6 +123,7 @@ private const val NORMAL_SPEED = 1.0
 fun PlayerScreen(
     mediaUri: Uri,
     mediaTitle: String,
+    isStream: Boolean = false,
     seekStepSeconds: Int,
     defaultDecoderMode: DecoderMode,
     subtitleStyle: SubtitleStyleSettings,
@@ -200,8 +201,14 @@ fun PlayerScreen(
     BackHandler(enabled = !trackSheetVisible, onBack = exitPlayer)
 
     // Load selected media only if not already loaded in the shared session engine
-    LaunchedEffect(mediaUri) {
-        viewModel.openMediaIfNeeded(mediaUri, mediaTitle, defaultDecoderMode, subtitleStyle)
+    LaunchedEffect(mediaUri, isStream) {
+        viewModel.openMediaIfNeeded(
+            uri = mediaUri,
+            title = mediaTitle,
+            isStream = isStream,
+            defaultDecoderMode = defaultDecoderMode,
+            subtitleStyle = subtitleStyle,
+        )
     }
 
     // Apply subtitle styling live when changed in Settings
@@ -321,7 +328,7 @@ fun PlayerScreen(
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            viewModel.detachSurface()
+                            viewModel.detachSurface(holder.surface)
                         }
                     })
                 }
@@ -334,7 +341,7 @@ fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(errorState, trackSheetVisible) {
+                .pointerInput(errorState, trackSheetVisible, playerState.isLiveStream) {
                     if (errorState != null || trackSheetVisible) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(
@@ -344,8 +351,9 @@ fun PlayerScreen(
                         if (down.isConsumed) return@awaitEachGesture
 
                         val touchSlop = viewConfiguration.touchSlop
-                        val isSideZone = down.position.x <= size.width * 0.44f ||
-                            down.position.x >= size.width * 0.56f
+                        val isSideZone = !playerState.isLiveStream &&
+                            (down.position.x <= size.width * 0.44f ||
+                                down.position.x >= size.width * 0.56f)
 
                         val earlyOutcome = withTimeoutOrNull(HOLD_SPEED_DELAY_MS) {
                             while (true) {
@@ -478,6 +486,36 @@ fun PlayerScreen(
                         modifier = Modifier.weight(1f),
                     )
 
+                    if (playerState.isLiveStream) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = colors.primaryMuted.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, colors.primary),
+                            modifier = Modifier.testTag("player_live_badge"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary),
+                                )
+                                Text(
+                                    text = stringResource(R.string.player_live_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+
                     playerState.resolutionLabel?.let { res ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -595,21 +633,23 @@ fun PlayerScreen(
                     }
                 }
 
-                // Center Playback Controls (-Xs, Play/Pause, +Xs) driven by DataStore seekStepSeconds
+                // Center Playback Controls (-Xs, Play/Pause, +Xs) — hide seek buttons for LIVE streams
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                 ) {
-                    DynamicSeekButton(
-                        isForward = false,
-                        seconds = seekStepSeconds,
-                        onClick = {
-                            viewModel.seekBy(-seekStepSeconds.toDouble())
-                            controlsVisible = true
-                        },
-                        testTag = "player_rewind_button",
-                    )
+                    if (!playerState.isLiveStream) {
+                        DynamicSeekButton(
+                            isForward = false,
+                            seconds = seekStepSeconds,
+                            onClick = {
+                                viewModel.seekBy(-seekStepSeconds.toDouble())
+                                controlsVisible = true
+                            },
+                            testTag = "player_rewind_button",
+                        )
+                    }
 
                     // Primary Play / Pause / Replay button
                     Surface(
@@ -643,63 +683,100 @@ fun PlayerScreen(
                         }
                     }
 
-                    DynamicSeekButton(
-                        isForward = true,
-                        seconds = seekStepSeconds,
-                        onClick = {
-                            viewModel.seekBy(seekStepSeconds.toDouble())
-                            controlsVisible = true
-                        },
-                        testTag = "player_forward_button",
-                    )
+                    if (!playerState.isLiveStream) {
+                        DynamicSeekButton(
+                            isForward = true,
+                            seconds = seekStepSeconds,
+                            onClick = {
+                                viewModel.seekBy(seekStepSeconds.toDouble())
+                                controlsVisible = true
+                            },
+                            testTag = "player_forward_button",
+                        )
+                    }
                 }
 
-                // Bottom Thin Seekbar (4.dp track, small round thumb, >=48.dp touch target)
+                // Bottom bar: live status line for LIVE streams, thin seekbar for VOD/local media
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 4.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = formatDurationSeconds(displayedPosition),
-                            style = TimecodeTextStyle,
-                            color = colors.textPrimary,
-                        )
-
-                        ThinVideoSeekbar(
-                            progress = displayedProgress,
-                            bufferedProgress = playerState.bufferedProgress,
-                            enabled = playerState.durationSeconds > 0.0,
-                            activeTrackColor = colors.primary,
-                            bufferedTrackColor = Color.White.copy(alpha = 0.35f),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.18f),
-                            thumbColor = colors.onPrimary,
-                            onValueChange = { fraction ->
-                                isScrubbing = true
-                                scrubProgress = fraction
-                            },
-                            onValueChangeFinished = {
-                                if (playerState.durationSeconds > 0.0) {
-                                    viewModel.seekTo(scrubProgress * playerState.durationSeconds)
-                                }
-                                isScrubbing = false
-                            },
+                    if (playerState.isLiveStream) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("player_seekbar"),
-                        )
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("player_live_status_bar"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary),
+                            )
+                            Text(
+                                text = if (playerState.isBuffering || playerState.status is PlayerStatus.Loading) {
+                                    stringResource(R.string.player_live_buffering)
+                                } else {
+                                    stringResource(R.string.player_live_status)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (playerState.positionSeconds > 0.0) {
+                                Text(
+                                    text = formatDurationSeconds(playerState.positionSeconds),
+                                    style = TimecodeTextStyle,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = formatDurationSeconds(displayedPosition),
+                                style = TimecodeTextStyle,
+                                color = colors.textPrimary,
+                            )
 
-                        Text(
-                            text = formatDurationSeconds(playerState.durationSeconds),
-                            style = TimecodeTextStyle,
-                            color = colors.textSecondary,
-                        )
+                            ThinVideoSeekbar(
+                                progress = displayedProgress,
+                                bufferedProgress = playerState.bufferedProgress,
+                                enabled = playerState.durationSeconds > 0.0,
+                                activeTrackColor = colors.primary,
+                                bufferedTrackColor = Color.White.copy(alpha = 0.35f),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                                thumbColor = colors.onPrimary,
+                                onValueChange = { fraction ->
+                                    isScrubbing = true
+                                    scrubProgress = fraction
+                                },
+                                onValueChangeFinished = {
+                                    if (playerState.durationSeconds > 0.0) {
+                                        viewModel.seekTo(scrubProgress * playerState.durationSeconds)
+                                    }
+                                    isScrubbing = false
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("player_seekbar"),
+                            )
+
+                            Text(
+                                text = formatDurationSeconds(playerState.durationSeconds),
+                                style = TimecodeTextStyle,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                 }
             }

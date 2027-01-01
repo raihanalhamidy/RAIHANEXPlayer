@@ -47,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,7 +94,7 @@ fun TrackPickerOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(colors.scrim.copy(alpha = 0.56f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -199,7 +198,7 @@ fun TrackPickerOverlay(
                                         TrackRowItem(
                                             title = track.displayLabel,
                                             subtitle = track.metadataLabel,
-                                            selected = track.id == selectedAudioTrackId || track.selected,
+                                            selected = track.id == selectedAudioTrackId,
                                             onClick = {
                                                 onSelectAudioTrack(track.id)
                                                 onDismiss()

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class ActiveMediaSession(
     val uri: Uri,
     val title: String,
+    val isStream: Boolean = false,
 )
 
 /**
@@ -24,8 +25,8 @@ object PlayerSessionController {
     private val _backgroundPlayEnabled = MutableStateFlow(false)
     val backgroundPlayEnabled: StateFlow<Boolean> = _backgroundPlayEnabled.asStateFlow()
 
-    fun setActiveMedia(uri: Uri, title: String) {
-        _activeMedia.value = ActiveMediaSession(uri = uri, title = title)
+    fun setActiveMedia(uri: Uri, title: String, isStream: Boolean = false) {
+        _activeMedia.value = ActiveMediaSession(uri = uri, title = title, isStream = isStream)
     }
 
     fun setBackgroundPlayEnabled(enabled: Boolean) {

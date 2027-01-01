@@ -3,12 +3,14 @@ package com.example.core.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val LocalRaihanexTokens = staticCompositionLocalOf {
@@ -84,3 +86,25 @@ object RaihanexTheme {
         @ReadOnlyComposable
         get() = LocalThemePreset.current
 }
+
+/**
+ * Shared OutlinedTextField color palette derived strictly from [RaihanexTheme.colors].
+ */
+@Composable
+fun raihanexTextFieldColors(
+    unfocusedBorderColor: Color = RaihanexTheme.colors.outline,
+    containerColor: Color = RaihanexTheme.colors.surface,
+) = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = RaihanexTheme.colors.primary,
+    unfocusedBorderColor = unfocusedBorderColor,
+    errorBorderColor = RaihanexTheme.colors.error,
+    focusedTextColor = RaihanexTheme.colors.textPrimary,
+    unfocusedTextColor = RaihanexTheme.colors.textPrimary,
+    focusedLabelColor = RaihanexTheme.colors.primary,
+    unfocusedLabelColor = RaihanexTheme.colors.textSecondary,
+    focusedPlaceholderColor = RaihanexTheme.colors.textTertiary,
+    unfocusedPlaceholderColor = RaihanexTheme.colors.textTertiary,
+    cursorColor = RaihanexTheme.colors.primary,
+    focusedContainerColor = containerColor,
+    unfocusedContainerColor = containerColor,
+)

@@ -67,11 +67,12 @@ import com.example.core.player.PlayerSessionController
 import com.example.core.theme.RaihanexTheme
 import com.example.feature.local.LocalVideosScreen
 import com.example.feature.local.LocalVideosViewModel
-import com.example.feature.placeholder.StreamIptvPlaceholderScreen
 import com.example.feature.player.PlayerScreen
 import com.example.feature.player.PlayerViewModel
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.settings.SettingsViewModel
+import com.example.feature.stream.StreamScreen
+import com.example.feature.stream.StreamViewModel
 import kotlinx.coroutines.launch
 
 enum class DrawerDestination {
@@ -122,6 +123,7 @@ private fun RaihanexApp(
     val activeMedia by PlayerSessionController.activeMedia.collectAsStateWithLifecycle()
 
     val localViewModel: LocalVideosViewModel = viewModel()
+    val streamViewModel: StreamViewModel = viewModel()
     val playerViewModel: PlayerViewModel = viewModel()
 
     val openDrawer: () -> Unit = {
@@ -136,6 +138,7 @@ private fun RaihanexApp(
         PlayerScreen(
             mediaUri = currentPlayback.uri,
             mediaTitle = currentPlayback.title,
+            isStream = currentPlayback.isStream,
             seekStepSeconds = settings.seekStepSeconds,
             defaultDecoderMode = settings.decoderMode,
             subtitleStyle = settings.subtitleStyle,
@@ -192,15 +195,23 @@ private fun RaihanexApp(
                                 viewModel = localViewModel,
                                 onOpenMenu = openDrawer,
                                 onPlayVideo = { uri, title ->
-                                    PlayerSessionController.setActiveMedia(uri, title)
+                                    PlayerSessionController.setActiveMedia(uri, title, isStream = false)
                                 },
                             )
                         }
 
                         DrawerDestination.StreamIptv -> {
-                            StreamIptvPlaceholderScreen(
+                            StreamScreen(
+                                viewModel = streamViewModel,
                                 onOpenMenu = openDrawer,
                                 onReturnToLocal = { currentDestination = DrawerDestination.LocalVideos },
+                                onPlayStream = { url, title ->
+                                    PlayerSessionController.setActiveMedia(
+                                        uri = Uri.parse(url),
+                                        title = title,
+                                        isStream = true,
+                                    )
+                                },
                             )
                         }
 
@@ -324,7 +335,7 @@ private fun RightDrawerContent(
             DrawerMenuItem(
                 icon = Icons.Rounded.LiveTv,
                 label = stringResource(R.string.nav_stream_iptv),
-                badge = stringResource(R.string.nav_stage_badge),
+                badge = null,
                 selected = currentDestination == DrawerDestination.StreamIptv,
                 onClick = { onSelectDestination(DrawerDestination.StreamIptv) },
                 testTag = "drawer_item_stream_iptv",

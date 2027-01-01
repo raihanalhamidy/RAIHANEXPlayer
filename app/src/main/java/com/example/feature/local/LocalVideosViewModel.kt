@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 class LocalVideosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val scanner = LocalVideoScanner(application.applicationContext)
+    private var scanJob: Job? = null
 
     private val _uiState = MutableStateFlow(LocalLibraryUiState())
     val uiState: StateFlow<LocalLibraryUiState> = _uiState.asStateFlow()
@@ -82,7 +84,8 @@ class LocalVideosViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        viewModelScope.launch {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true, errorMessage = null) }
             try {
                 val videos = scanner.scanVideos()
@@ -99,6 +102,8 @@ class LocalVideosViewModel(application: Application) : AndroidViewModel(applicat
                         errorMessage = null,
                     )
                 }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
@@ -114,5 +119,5 @@ class LocalVideosViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(selectedFolderId = folderId) }
     }
 
-    fun resolveSafTitle(uri: Uri): String = scanner.resolveSafDisplayName(uri)
+    suspend fun resolveSafTitle(uri: Uri): String = scanner.resolveSafDisplayName(uri)
 }

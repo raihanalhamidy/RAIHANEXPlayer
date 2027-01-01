@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,11 +73,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.data.SafUriHelper
 import com.example.core.player.formatDurationMillis
 import com.example.core.player.formatFileSize
 import com.example.core.theme.JetBrainsMonoFamily
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.SpaceGroteskFamily
+import kotlinx.coroutines.launch
 
 @Composable
 fun RaihanexTopBar(
@@ -177,6 +180,7 @@ fun LocalVideosScreen(
     onPlayVideo: (uri: Uri, title: String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = RaihanexTheme.colors
 
@@ -190,16 +194,11 @@ fun LocalVideosScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            } catch (_: SecurityException) {
-                // Provider may not grant persistable permission; temporary read still works
+            SafUriHelper.takePersistableReadPermission(context, uri)
+            scope.launch {
+                val title = viewModel.resolveSafTitle(uri)
+                onPlayVideo(uri, title)
             }
-            val title = viewModel.resolveSafTitle(uri)
-            onPlayVideo(uri, title)
         }
     }
 
@@ -570,7 +569,7 @@ private fun PermissionPromptCard(
 }
 
 @Composable
-private fun SectionHeader(
+fun SectionHeader(
     title: String,
     trailingLabel: String,
 ) {

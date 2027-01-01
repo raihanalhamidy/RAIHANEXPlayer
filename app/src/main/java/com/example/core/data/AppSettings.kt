@@ -11,10 +11,10 @@ enum class DecoderMode(
     val description: String,
 ) {
     AUTO_HW(
-        mpvValue = "auto-safe",
+        mpvValue = "mediacodec-copy",
         shortBadge = "HW+",
         displayTitle = "Auto (HW+)",
-        description = "Decoder perangkat keras aman (hwdec=auto-safe) untuk efisiensi baterai.",
+        description = "Decoder perangkat keras stabil (hwdec=mediacodec-copy) untuk efisiensi baterai.",
     ),
     SOFTWARE(
         mpvValue = "no",

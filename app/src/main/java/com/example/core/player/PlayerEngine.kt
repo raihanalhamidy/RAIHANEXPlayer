@@ -51,6 +51,7 @@ data class PlayerState(
     val status: PlayerStatus = PlayerStatus.Idle,
     val mediaTitle: String = "",
     val mediaUri: Uri? = null,
+    val isStream: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionSeconds: Double = 0.0,
@@ -66,6 +67,9 @@ data class PlayerState(
     val selectedAudioTrackId: Int? = null,
     val selectedSubtitleTrackId: Int? = null,
 ) {
+    val isLiveStream: Boolean
+        get() = isStream && durationSeconds <= 0.0
+
     val progress: Float
         get() = if (durationSeconds > 0.0) {
             (positionSeconds / durationSeconds).toFloat().coerceIn(0f, 1f)
@@ -93,8 +97,8 @@ interface PlayerEngine {
     fun init(context: Context, defaultDecoderMode: DecoderMode = DecoderMode.AUTO_HW)
     fun attachSurface(surface: Surface, width: Int, height: Int)
     fun onSurfaceChanged(width: Int, height: Int)
-    fun detachSurface()
-    fun loadMedia(uri: Uri, title: String)
+    fun detachSurface(surface: Surface? = null)
+    fun loadMedia(uri: Uri, title: String, isStream: Boolean = false)
     fun play()
     fun pause()
     fun togglePlayPause()

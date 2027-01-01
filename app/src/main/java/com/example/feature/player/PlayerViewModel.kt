@@ -22,6 +22,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var currentUri: Uri? = null
     private var currentTitle: String = ""
+    private var currentIsStream: Boolean = false
     private var configuredDecoderMode: DecoderMode = DecoderMode.AUTO_HW
     private var configuredSubtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings()
 
@@ -32,16 +33,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openMediaIfNeeded(
         uri: Uri,
         title: String,
+        isStream: Boolean,
         defaultDecoderMode: DecoderMode,
         subtitleStyle: SubtitleStyleSettings,
     ) {
         currentUri = uri
         currentTitle = title
+        currentIsStream = isStream
         configuredDecoderMode = defaultDecoderMode
         configuredSubtitleStyle = subtitleStyle
 
         val current = engine.state.value
         val alreadyLoadedSameMedia = current.mediaUri == uri &&
+            current.isStream == isStream &&
             current.status != PlayerStatus.Idle &&
             current.status !is PlayerStatus.Error
 
@@ -55,8 +59,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.init(getApplication(), defaultDecoderMode)
         engine.setDecoderMode(defaultDecoderMode)
         engine.applySubtitleStyle(subtitleStyle)
-        PlayerSessionController.setActiveMedia(uri, title)
-        engine.loadMedia(uri, title)
+        PlayerSessionController.setActiveMedia(uri, title, isStream = isStream)
+        engine.loadMedia(uri, title, isStream = isStream)
     }
 
     fun applySubtitleStyle(style: SubtitleStyleSettings) {
@@ -69,14 +73,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retry() {
-        val uri = currentUri ?: PlayerSessionController.activeMedia.value?.uri ?: return
-        val title = currentTitle.ifBlank { PlayerSessionController.activeMedia.value?.title.orEmpty() }
+        val active = PlayerSessionController.activeMedia.value
+        val uri = currentUri ?: active?.uri ?: return
+        val title = currentTitle.ifBlank { active?.title.orEmpty() }
+        val isStream = currentIsStream || (active?.isStream == true)
         engine.applySubtitleStyle(configuredSubtitleStyle)
         engine.init(getApplication(), configuredDecoderMode)
         engine.setDecoderMode(configuredDecoderMode)
         engine.applySubtitleStyle(configuredSubtitleStyle)
-        PlayerSessionController.setActiveMedia(uri, title)
-        engine.loadMedia(uri, title)
+        PlayerSessionController.setActiveMedia(uri, title, isStream = isStream)
+        engine.loadMedia(uri, title, isStream = isStream)
     }
 
     fun attachSurface(surface: Surface, width: Int, height: Int) {
@@ -89,8 +95,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.onSurfaceChanged(width, height)
     }
 
-    fun detachSurface() {
-        engine.detachSurface()
+    fun detachSurface(surface: Surface? = null) {
+        engine.detachSurface(surface)
     }
 
     fun togglePlayPause() {
@@ -144,5 +150,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlayerSessionController.stopAndClearSession()
         currentUri = null
         currentTitle = ""
+        currentIsStream = false
     }
 }

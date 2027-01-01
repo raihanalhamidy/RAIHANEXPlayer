@@ -1,5 +1,6 @@
 package com.example.core.player
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -49,14 +51,14 @@ class BackgroundPlaybackService : Service() {
             ACTION_TOGGLE_PLAY_PAUSE -> {
                 PlayerSessionController.engine.togglePlayPause()
                 updateNotification(PlayerSessionController.engine.state.value)
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             else -> {
                 PlayerSessionController.setBackgroundPlayEnabled(true)
                 ensureForegroundStarted(PlayerSessionController.engine.state.value)
                 observePlayerState()
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }
@@ -96,6 +98,14 @@ class BackgroundPlaybackService : Service() {
     }
 
     private fun updateNotification(state: PlayerState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, buildNotification(state))
     }

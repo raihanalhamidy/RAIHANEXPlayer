@@ -4,7 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
-import android.provider.OpenableColumns
+import com.example.core.data.SafUriHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -113,26 +113,9 @@ class LocalVideoScanner(private val context: Context) {
             .sortedByDescending { it.videoCount }
     }
 
-    fun resolveSafDisplayName(uri: Uri): String {
-        val fromCursor = try {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) cursor.getString(idx) else null
-                } else {
-                    null
-                }
-            }
-        } catch (_: Throwable) {
-            null
-        }
-        return fromCursor?.takeIf { it.isNotBlank() }
+    suspend fun resolveSafDisplayName(uri: Uri): String {
+        val fromCursor = SafUriHelper.resolveDisplayName(context, uri)
+        return fromCursor
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             ?: "Video Lokal"
     }
