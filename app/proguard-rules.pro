@@ -1,21 +1,58 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Add project specific ProGuard / R8 rules here.
+# Referenced by buildTypes.release in app/build.gradle.kts.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve stack trace metadata for crash diagnostics
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature,InnerClasses,EnclosingMethod,Exceptions,*Annotation*
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# =========================================================
+# libmpv JNI bindings & native callbacks (critical for R8)
+# =========================================================
+-keep class dev.jdtech.mpv.** { *; }
+-keep interface dev.jdtech.mpv.** { *; }
+-keep class is.xyz.mpv.** { *; }
+-keep interface is.xyz.mpv.** { *; }
+-dontwarn is.xyz.mpv.**
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep native JNI method names and classes referenced from C/C++
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+# =========================================================
+# Android org.json & persisted enums / data models
+# =========================================================
+-keep class org.json.** { *; }
+
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Persisted DataStore / JSON models in RAIHANEX Player
+-keep class com.example.core.data.DecoderMode { *; }
+-keep class com.example.core.data.SubtitleBackgroundColor { *; }
+-keep class com.example.core.data.SubtitleStyleSettings { *; }
+-keep class com.example.core.data.AppSettings { *; }
+-keep class com.example.feature.stream.PlaylistSourceType { *; }
+-keep class com.example.feature.stream.PlaylistSource { *; }
+-keep class com.example.feature.stream.StreamChannel { *; }
+
+# =========================================================
+# Safe conditional rules if Gson / Kotlinx Serialization are added later
+# =========================================================
+-dontwarn com.google.gson.**
+-dontwarn kotlinx.serialization.**
+
+-if class kotlinx.serialization.Serializable
+-keep,allowobfuscation,allowshrinking @kotlinx.serialization.Serializable class * {
+    static ** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+
+# Keep Coil image loader classes cleanly
+-dontwarn coil.**
