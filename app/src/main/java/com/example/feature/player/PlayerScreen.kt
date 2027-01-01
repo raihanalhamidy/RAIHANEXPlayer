@@ -334,8 +334,8 @@ fun PlayerScreen(
                             val rect = holder.surfaceFrame
                             viewModel.attachSurface(
                                 holder.surface,
-                                rect.width().coerceAtLeast(width),
-                                rect.height().coerceAtLeast(height),
+                                rect.width(),
+                                rect.height(),
                             )
                         }
 
