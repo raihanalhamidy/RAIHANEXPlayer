@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -23,7 +24,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,15 +35,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -63,9 +70,10 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private const val NORMAL_SPEED = 1.0
+private const val BOOST_SPEED = 2.0
 private const val CONTROLS_AUTO_HIDE_MS = 4000L
 private const val UNLOCK_BUTTON_AUTO_HIDE_MS = 3000L
-private const val DOUBLE_TAP_FEEDBACK_MS = 650L
+private const val DOUBLE_TAP_FEEDBACK_MS = 550L
 private val PLAYBACK_SPEED_STEPS = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
 
 @Composable
@@ -85,6 +93,7 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RaihanexTheme.colors
     val spacing = RaihanexTheme.spacing
@@ -101,9 +110,23 @@ fun PlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubProgress by remember { mutableFloatStateOf(0f) }
 
+    var isSpeedBoosted by remember { mutableStateOf(false) }
+    var speedBeforeBoost by remember { mutableDoubleStateOf(NORMAL_SPEED) }
+
     var doubleTapFeedbackVisible by remember { mutableStateOf(false) }
     var doubleTapFeedbackPlaying by remember { mutableStateOf(true) }
     var doubleTapFeedbackToken by remember { mutableIntStateOf(0) }
+
+    val latestPlayerState by rememberUpdatedState(playerState)
+    val latestControlsVisible by rememberUpdatedState(controlsVisible)
+    val latestIsLocked by rememberUpdatedState(isLocked)
+
+    val restoreSpeedIfBoosted: () -> Unit = {
+        if (isSpeedBoosted) {
+            isSpeedBoosted = false
+            viewModel.setPlaybackSpeed(speedBeforeBoost)
+        }
+    }
 
     val enterPipMode: () -> Unit = {
         val activity = context.findActivity()
@@ -111,6 +134,7 @@ fun PlayerScreen(
             PackageManager.FEATURE_PICTURE_IN_PICTURE,
         )
         if (activity != null && supportsPip) {
+            restoreSpeedIfBoosted()
             moreMenuExpanded = false
             trackSheetVisible = false
             playlistSheetVisible = false
@@ -207,11 +231,13 @@ fun PlayerScreen(
     // Sync overlays & system bars on PiP enter/exit without reloading libmpv
     LaunchedEffect(isInPipMode) {
         if (isInPipMode) {
+            restoreSpeedIfBoosted()
             moreMenuExpanded = false
             trackSheetVisible = false
             playlistSheetVisible = false
             controlsVisible = false
             unlockButtonVisible = false
+            doubleTapFeedbackVisible = false
         } else {
             if (isLocked) {
                 unlockButtonVisible = true
@@ -237,6 +263,7 @@ fun PlayerScreen(
             val activity = context.findActivity()
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
+                    restoreSpeedIfBoosted()
                     val currentlyInPip = isInPipMode || (activity?.isInPictureInPictureMode == true)
                     if (!currentlyInPip) {
                         viewModel.pause()
@@ -244,6 +271,7 @@ fun PlayerScreen(
                 }
 
                 Lifecycle.Event.ON_STOP -> {
+                    restoreSpeedIfBoosted()
                     viewModel.pause()
                 }
 
@@ -266,6 +294,7 @@ fun PlayerScreen(
         isLocked,
         playerState.isPlaying,
         isScrubbing,
+        isSpeedBoosted,
         moreMenuExpanded,
         trackSheetVisible,
         playlistSheetVisible,
@@ -277,6 +306,7 @@ fun PlayerScreen(
             controlsVisible &&
             playerState.isPlaying &&
             !isScrubbing &&
+            !isSpeedBoosted &&
             !moreMenuExpanded &&
             !trackSheetVisible &&
             !playlistSheetVisible &&
@@ -284,6 +314,20 @@ fun PlayerScreen(
         ) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
+        }
+    }
+
+    // Safety reset if lock mode or live stream starts while holding 2.0x
+    LaunchedEffect(isLocked, playerState.isLiveStream) {
+        if (isLocked || playerState.isLiveStream) {
+            restoreSpeedIfBoosted()
+        }
+    }
+
+    // Never show double-tap feedback icon alongside visible controls
+    LaunchedEffect(controlsVisible, isLocked) {
+        if (controlsVisible || isLocked) {
+            doubleTapFeedbackVisible = false
         }
     }
 
@@ -297,7 +341,7 @@ fun PlayerScreen(
 
     // Auto-dismiss brief double-tap play/pause feedback badge
     LaunchedEffect(doubleTapFeedbackToken) {
-        if (doubleTapFeedbackToken > 0) {
+        if (doubleTapFeedbackToken > 0 && !latestControlsVisible && !latestIsLocked) {
             doubleTapFeedbackVisible = true
             delay(DOUBLE_TAP_FEEDBACK_MS)
             doubleTapFeedbackVisible = false
@@ -370,7 +414,7 @@ fun PlayerScreen(
             },
         )
 
-        // 2. Single-tap (toggle controls / unlock button) & Double-tap (Play/Pause) gesture layer
+        // 2. Unified gesture layer: 1x tap (toggle controls/unlock), 2x tap (Play/Pause), Hold (2.0x speed)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -389,10 +433,30 @@ fun PlayerScreen(
                                 controlsVisible = !controlsVisible
                             },
                             onDoubleTap = {
-                                val nextPlaying = !playerState.isPlaying
-                                doubleTapFeedbackPlaying = nextPlaying
-                                doubleTapFeedbackToken++
+                                val nextPlaying = !latestPlayerState.isPlaying
+                                val shouldFlashFeedback = !latestControlsVisible
                                 viewModel.togglePlayPause()
+                                if (shouldFlashFeedback) {
+                                    doubleTapFeedbackPlaying = nextPlaying
+                                    doubleTapFeedbackToken++
+                                } else {
+                                    doubleTapFeedbackVisible = false
+                                }
+                            },
+                            onLongPress = {
+                                if (!latestPlayerState.isLiveStream && !latestIsLocked && !isSpeedBoosted) {
+                                    speedBeforeBoost = latestPlayerState.playbackSpeed
+                                    isSpeedBoosted = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.setPlaybackSpeed(BOOST_SPEED)
+                                }
+                            },
+                            onPress = {
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    restoreSpeedIfBoosted()
+                                }
                             },
                         )
                     }
@@ -534,11 +598,29 @@ fun PlayerScreen(
             )
         }
 
-        // 7. Brief center Play/Pause feedback badge for double-tap gesture
+        // 7. Compact top-center '2x' indicator while holding screen
         AnimatedVisibility(
-            visible = !isInPipMode && !isLocked && doubleTapFeedbackVisible && errorState == null,
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 1.05f),
+            visible = !isInPipMode && !isLocked && isSpeedBoosted && errorState == null,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .padding(top = spacing.lg),
+        ) {
+            SpeedBoostPill()
+        }
+
+        // 7b. Single brief center Play/Pause icon ONLY when controls are hidden
+        AnimatedVisibility(
+            visible = !isInPipMode &&
+                !isLocked &&
+                !controlsVisible &&
+                !anySheetOpen &&
+                doubleTapFeedbackVisible &&
+                errorState == null,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.88f),
+            exit = fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.Center),
         ) {
             DoubleTapFeedbackBadge(isPlaying = doubleTapFeedbackPlaying)

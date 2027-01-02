@@ -96,8 +96,14 @@ object RaihanexSizes {
     val seekbarDragHaloWidth: Dp = 10.dp
     val seekbarDragHaloHeight: Dp = 26.dp
 
-    val playerFeedbackCircle: Dp = 76.dp
-    val playerFeedbackIcon: Dp = 40.dp
+    val playerFeedbackCircle: Dp = 72.dp
+    val playerFeedbackIcon: Dp = 38.dp
+    val playerSeekIconLarge: Dp = 40.dp
+    val playerSeekArcStroke: Dp = 2.4.dp
+    val playerSeekArcInset: Dp = 5.dp
+    val playerSeekArrowWing: Dp = 4.5.dp
+    val playerSeekShadowOffset: Dp = 1.dp
+    val playerSeekLabelTopOffset: Dp = 2.dp
     val playerPillVisualHeight: Dp = 34.dp
     val playerPillHorizontalPadding: Dp = 12.dp
     val playerLockButtonVisualSize: Dp = 44.dp
@@ -151,9 +157,10 @@ object RaihanexAlpha {
     const val sheetScrim: Float = 0.56f
     const val errorOverlayBackground: Float = 0.94f
     const val warningBorder: Float = 0.75f
-    const val overlayDoubleTapFill: Float = 0.52f
+    const val overlayDoubleTapFill: Float = 0.24f
     const val overlaySeekBorder: Float = 0.48f
     const val overlayUnlockFill: Float = 0.58f
+    const val overlayIconShadow: Float = 0.45f
 }
 
 /**
@@ -180,6 +187,7 @@ object RaihanexOverlayColors {
     val seekButtonBorder: Color = Color.White.copy(alpha = RaihanexAlpha.overlaySeekBorder)
     val doubleTapFeedbackFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayDoubleTapFill)
     val unlockButtonFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayUnlockFill)
+    val iconShadow: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayIconShadow)
     val durationChipFill: Color = Color.Black.copy(alpha = RaihanexAlpha.durationChip)
 }
 

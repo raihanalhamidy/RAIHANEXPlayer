@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -31,7 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
@@ -40,6 +43,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
@@ -65,6 +71,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +89,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.data.DecoderMode
 import com.example.core.player.VideoScaleMode
@@ -367,7 +379,7 @@ fun PlayerTopBar(
 
 /**
  * Center controls:
- * - Rewind (-Xs) and Forward (+Xs) circular buttons with thin translucent border.
+ * - Borderless circular arrow rewind/forward icons with duration inside (Material 5/10/30 or custom Canvas arc).
  * - Solid theme-accent Play/Pause circular button in the center.
  */
 @Composable
@@ -391,7 +403,7 @@ fun PlayerCenterControls(
         horizontalArrangement = Arrangement.spacedBy(spacing.playerCenterGap),
     ) {
         if (!isLiveStream) {
-            BorderedSeekButton(
+            CircularSeekButton(
                 isForward = false,
                 seconds = seekStepSeconds,
                 onClick = onRewind,
@@ -429,7 +441,7 @@ fun PlayerCenterControls(
         }
 
         if (!isLiveStream) {
-            BorderedSeekButton(
+            CircularSeekButton(
                 isForward = true,
                 seconds = seekStepSeconds,
                 onClick = onForward,
@@ -440,58 +452,157 @@ fun PlayerCenterControls(
 }
 
 @Composable
-private fun BorderedSeekButton(
+private fun CircularSeekButton(
     isForward: Boolean,
     seconds: Int,
     onClick: () -> Unit,
     testTag: String,
 ) {
     val sizes = RaihanexTheme.sizes
-    val label = if (isForward) {
-        stringResource(R.string.player_seek_forward_label, seconds)
-    } else {
-        stringResource(R.string.player_seek_backward_label, seconds)
-    }
     val contentDesc = if (isForward) {
         stringResource(R.string.player_forward_dynamic_cd, seconds)
     } else {
         stringResource(R.string.player_rewind_dynamic_cd, seconds)
     }
 
-    Surface(
-        shape = CircleShape,
-        color = RaihanexOverlayColors.seekButtonFill,
-        border = BorderStroke(
-            width = sizes.hairline,
-            color = RaihanexOverlayColors.seekButtonBorder,
-        ),
+    val presetIcon: ImageVector? = when (seconds) {
+        5 -> if (isForward) Icons.Rounded.Forward5 else Icons.Rounded.Replay5
+        10 -> if (isForward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10
+        30 -> if (isForward) Icons.Rounded.Forward30 else Icons.Rounded.Replay30
+        else -> null
+    }
+
+    Box(
         modifier = Modifier
             .size(sizes.playerSeekButton)
             .clip(CircleShape)
             .semantics { contentDescription = contentDesc }
             .clickable(onClick = onClick)
             .testTag(testTag),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
+        if (presetIcon != null) {
+            // Subtle shadow icon behind crisp white icon for contrast on bright video frames
             Icon(
-                imageVector = if (isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                imageVector = presetIcon,
+                contentDescription = null,
+                tint = RaihanexOverlayColors.iconShadow,
+                modifier = Modifier
+                    .size(sizes.playerSeekIconLarge)
+                    .offset(y = sizes.playerSeekShadowOffset),
+            )
+            Icon(
+                imageVector = presetIcon,
                 contentDescription = null,
                 tint = RaihanexOverlayColors.iconPrimary,
-                modifier = Modifier.size(sizes.playerSeekIcon),
+                modifier = Modifier.size(sizes.playerSeekIconLarge),
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = RaihanexOverlayColors.textPrimary,
-                maxLines = 1,
+        } else {
+            CustomCircularSeekArrow(
+                isForward = isForward,
+                seconds = seconds,
             )
         }
+    }
+}
+
+@Composable
+private fun CustomCircularSeekArrow(
+    isForward: Boolean,
+    seconds: Int,
+) {
+    val sizes = RaihanexTheme.sizes
+    val label = seconds.toString()
+    val fontSize = when {
+        label.length >= 3 -> 9.sp
+        label.length == 2 -> 11.sp
+        else -> 12.sp
+    }
+
+    Box(
+        modifier = Modifier.size(sizes.playerSeekIconLarge),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val inset = sizes.playerSeekArcInset.toPx()
+            val strokePx = sizes.playerSeekArcStroke.toPx()
+            val wingPx = sizes.playerSeekArrowWing.toPx()
+            val shadowOffsetPx = sizes.playerSeekShadowOffset.toPx()
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+            val topLeft = Offset(inset, inset)
+            val topCenterX = size.width / 2f
+            val topCenterY = inset
+
+            val startAngle = -90f
+            val sweepAngle = if (isForward) -285f else 285f
+
+            val arrowPath = Path().apply {
+                if (isForward) {
+                    moveTo(topCenterX - wingPx, topCenterY - wingPx * 0.85f)
+                    lineTo(topCenterX + wingPx * 0.35f, topCenterY)
+                    lineTo(topCenterX - wingPx, topCenterY + wingPx * 0.85f)
+                } else {
+                    moveTo(topCenterX + wingPx, topCenterY - wingPx * 0.85f)
+                    lineTo(topCenterX - wingPx * 0.35f, topCenterY)
+                    lineTo(topCenterX + wingPx, topCenterY + wingPx * 0.85f)
+                }
+            }
+
+            // Shadow pass for legibility over bright frames
+            val shadowTopLeft = Offset(topLeft.x, topLeft.y + shadowOffsetPx)
+            val shadowStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawArc(
+                color = RaihanexOverlayColors.iconShadow,
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = shadowTopLeft,
+                size = arcSize,
+                style = shadowStroke,
+            )
+            val shadowArrow = Path().apply {
+                addPath(arrowPath, Offset(0f, shadowOffsetPx))
+            }
+            drawPath(
+                path = shadowArrow,
+                color = RaihanexOverlayColors.iconShadow,
+                style = shadowStroke,
+            )
+
+            // Crisp foreground arc & arrowhead
+            val fgStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawArc(
+                color = RaihanexOverlayColors.iconPrimary,
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = fgStroke,
+            )
+            drawPath(
+                path = arrowPath,
+                color = RaihanexOverlayColors.iconPrimary,
+                style = fgStroke,
+            )
+        }
+
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = fontSize,
+                lineHeight = fontSize,
+                fontWeight = FontWeight.Bold,
+                shadow = Shadow(
+                    color = RaihanexOverlayColors.iconShadow,
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 3f,
+                ),
+            ),
+            color = RaihanexOverlayColors.textPrimary,
+            maxLines = 1,
+            modifier = Modifier.offset(y = sizes.playerSeekLabelTopOffset),
+        )
     }
 }
 
@@ -551,7 +662,7 @@ fun PlayerBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = spacing.xs)
+                    .height(sizes.minTouchTarget)
                     .testTag("player_live_status_bar"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.sm),
@@ -583,32 +694,31 @@ fun PlayerBottomBar(
                 }
             }
         } else {
-            ThinVideoSeekbar(
-                progress = displayedProgress,
-                bufferedProgress = bufferedProgress,
-                enabled = safeDuration > 0.0,
-                activeTrackColor = colors.primary,
-                bufferedTrackColor = RaihanexOverlayColors.seekbarBuffered,
-                inactiveTrackColor = RaihanexOverlayColors.seekbarInactive,
-                onValueChange = onScrubChange,
-                onValueChangeFinished = onScrubFinished,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("player_seekbar"),
-            )
-
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.xxs),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(spacing.md),
             ) {
                 Text(
                     text = formatDurationSeconds(safePosition),
                     style = TimecodeTextStyle,
                     color = RaihanexOverlayColors.textPrimary,
                 )
+
+                ThinVideoSeekbar(
+                    progress = displayedProgress,
+                    bufferedProgress = bufferedProgress,
+                    enabled = safeDuration > 0.0,
+                    activeTrackColor = colors.primary,
+                    bufferedTrackColor = RaihanexOverlayColors.seekbarBuffered,
+                    inactiveTrackColor = RaihanexOverlayColors.seekbarInactive,
+                    onValueChange = onScrubChange,
+                    onValueChangeFinished = onScrubFinished,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("player_seekbar"),
+                )
+
                 Text(
                     text = formatDurationSeconds(safeDuration),
                     style = TimecodeTextStyle,
@@ -794,7 +904,7 @@ fun PlayerUnlockButton(
 }
 
 /**
- * Brief translucent center Play/Pause badge flashed on double-tap gestures.
+ * Brief subtle center Play/Pause icon flashed on double-tap gestures when controls are hidden.
  */
 @Composable
 fun DoubleTapFeedbackBadge(
@@ -806,7 +916,6 @@ fun DoubleTapFeedbackBadge(
     Surface(
         shape = CircleShape,
         color = RaihanexOverlayColors.doubleTapFeedbackFill,
-        border = BorderStroke(sizes.hairline, RaihanexOverlayColors.seekButtonBorder),
         modifier = modifier
             .size(sizes.playerFeedbackCircle)
             .testTag("player_double_tap_feedback"),
@@ -815,8 +924,60 @@ fun DoubleTapFeedbackBadge(
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                 contentDescription = null,
+                tint = RaihanexOverlayColors.iconShadow,
+                modifier = Modifier
+                    .size(sizes.playerFeedbackIcon)
+                    .offset(y = sizes.playerSeekShadowOffset),
+            )
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                contentDescription = null,
                 tint = RaihanexOverlayColors.iconPrimary,
                 modifier = Modifier.size(sizes.playerFeedbackIcon),
+            )
+        }
+    }
+}
+
+/**
+ * Compact '2x' speed boost indicator displayed at top-center while holding the screen.
+ */
+@Composable
+fun SpeedBoostPill(
+    modifier: Modifier = Modifier,
+) {
+    val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
+    Surface(
+        shape = RoundedCornerShape(radii.pill),
+        color = RaihanexOverlayColors.pillFill,
+        border = BorderStroke(sizes.hairline, RaihanexOverlayColors.pillBorder),
+        modifier = modifier.testTag("player_speed_2x_pill"),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = spacing.md,
+                vertical = sizes.pillVerticalPadding,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(sizes.iconXs),
+            )
+            Text(
+                text = stringResource(R.string.player_speed_2x_badge),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = RaihanexOverlayColors.textPrimary,
             )
         }
     }

@@ -53,7 +53,7 @@
     <string name="player_track_subtitle_fallback">Subtitle %1$d</string>
     <string name="player_track_external">Eksternal</string>
     <string name="player_track_default">Utama</string>
-    <string name="player_speed_2x_badge">2.0×</string>
+    <string name="player_speed_2x_badge">2x</string>
     <string name="player_seek_backward_label">-%1$d dtk</string>
     <string name="player_seek_forward_label">+%1$d dtk</string>
     <string name="player_rewind_dynamic_cd">Mundur %1$d detik</string>
