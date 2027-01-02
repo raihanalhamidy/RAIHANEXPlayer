@@ -335,8 +335,12 @@ fun LocalVideosScreen(
                                 item(key = "folder_all_videos") {
                                     FolderRowItem(
                                         title = stringResource(R.string.action_all_videos),
-                                        trailingCount = uiState.allVideos.size.toString(),
+                                        subtitle = stringResource(
+                                            R.string.local_video_count_format,
+                                            uiState.allVideos.size,
+                                        ),
                                         icon = Icons.Rounded.VideoLibrary,
+                                        showChevron = false,
                                         onClick = { viewModel.openAllVideos() },
                                         testTag = "folder_row_all_videos",
                                     )
@@ -361,8 +365,12 @@ fun LocalVideosScreen(
                                     ) { index, folder ->
                                         FolderRowItem(
                                             title = folder.name,
-                                            trailingCount = folder.videoCount.toString(),
+                                            subtitle = stringResource(
+                                                R.string.local_video_count_format,
+                                                folder.videoCount,
+                                            ),
                                             icon = Icons.Rounded.Folder,
+                                            showChevron = false,
                                             onClick = { viewModel.selectFolder(folder.id) },
                                             testTag = "folder_row_${folder.id}",
                                         )

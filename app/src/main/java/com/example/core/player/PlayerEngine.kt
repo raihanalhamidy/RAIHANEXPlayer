@@ -19,6 +19,21 @@ enum class TrackType {
     SUBTITLE,
 }
 
+enum class VideoScaleMode(
+    val panscan: Double,
+    val keepAspect: Boolean,
+) {
+    FIT(panscan = 0.0, keepAspect = true),
+    CROP(panscan = 1.0, keepAspect = true),
+    STRETCH(panscan = 0.0, keepAspect = false);
+
+    fun next(): VideoScaleMode = when (this) {
+        FIT -> CROP
+        CROP -> STRETCH
+        STRETCH -> FIT
+    }
+}
+
 data class MediaTrack(
     val id: Int,
     val type: TrackType,
@@ -63,6 +78,7 @@ data class PlayerState(
     val decoderMode: DecoderMode = DecoderMode.AUTO_HW,
     val activeHwdec: String = DecoderMode.AUTO_HW.mpvValue,
     val playbackSpeed: Double = 1.0,
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.FIT,
     val audioTracks: List<MediaTrack> = emptyList(),
     val subtitleTracks: List<MediaTrack> = emptyList(),
     val selectedAudioTrackId: Int? = null,
@@ -108,6 +124,7 @@ interface PlayerEngine {
     fun setDecoderMode(mode: DecoderMode)
     fun toggleDecoderMode()
     fun setPlaybackSpeed(speed: Double)
+    fun setVideoScaleMode(mode: VideoScaleMode)
     fun applySubtitleStyle(style: com.example.core.data.SubtitleStyleSettings)
     fun syncPlaybackState()
     fun refreshTracks()

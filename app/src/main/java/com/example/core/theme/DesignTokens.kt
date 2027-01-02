@@ -88,6 +88,20 @@ object RaihanexSizes {
     val seekbarThumbInnerInset: Dp = 2.dp
     val seekbarThumbMinInnerRadius: Dp = 3.dp
     val seekbarDragHaloExpand: Dp = 5.dp
+    val seekbarVerticalThumbWidthIdle: Dp = 3.dp
+    val seekbarVerticalThumbWidthDrag: Dp = 4.dp
+    val seekbarVerticalThumbHeightIdle: Dp = 16.dp
+    val seekbarVerticalThumbHeightDrag: Dp = 20.dp
+    val seekbarThumbCornerRadius: Dp = 2.dp
+    val seekbarDragHaloWidth: Dp = 10.dp
+    val seekbarDragHaloHeight: Dp = 26.dp
+
+    val playerFeedbackCircle: Dp = 76.dp
+    val playerFeedbackIcon: Dp = 40.dp
+    val playerPillVisualHeight: Dp = 34.dp
+    val playerPillHorizontalPadding: Dp = 12.dp
+    val playerLockButtonVisualSize: Dp = 44.dp
+    val playerMenuWidth: Dp = 190.dp
 
     val buttonHeight: Dp = 48.dp
     val settingOptionMinHeight: Dp = 48.dp
@@ -137,6 +151,9 @@ object RaihanexAlpha {
     const val sheetScrim: Float = 0.56f
     const val errorOverlayBackground: Float = 0.94f
     const val warningBorder: Float = 0.75f
+    const val overlayDoubleTapFill: Float = 0.52f
+    const val overlaySeekBorder: Float = 0.48f
+    const val overlayUnlockFill: Float = 0.58f
 }
 
 /**
@@ -160,6 +177,9 @@ object RaihanexOverlayColors {
     val pillFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayPillFill)
     val pillBorder: Color = Color.White.copy(alpha = RaihanexAlpha.overlayPillBorder)
     val seekButtonFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayButtonFill)
+    val seekButtonBorder: Color = Color.White.copy(alpha = RaihanexAlpha.overlaySeekBorder)
+    val doubleTapFeedbackFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayDoubleTapFill)
+    val unlockButtonFill: Color = Color.Black.copy(alpha = RaihanexAlpha.overlayUnlockFill)
     val durationChipFill: Color = Color.Black.copy(alpha = RaihanexAlpha.durationChip)
 }
 

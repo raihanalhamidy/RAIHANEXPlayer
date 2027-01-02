@@ -62,6 +62,22 @@
     <string name="player_pip_unsupported">Layar mini tidak didukung</string>
     <string name="player_live_badge">LIVE</string>
     <string name="player_live_buffering">LIVE · Memuat…</string>
+    <string name="player_rotate_cd">Putar layar</string>
+    <string name="player_lock_cd">Kunci layar</string>
+    <string name="player_unlock_cd">Buka kunci</string>
+    <string name="player_more_cd">Opsi lainnya</string>
+    <string name="player_menu_decoder">Decoder</string>
+    <string name="player_scale_fit">Fit</string>
+    <string name="player_scale_crop">Crop</string>
+    <string name="player_scale_stretch">Stretch</string>
+    <string name="player_scale_cd">Rasio layar: %1$s</string>
+    <string name="player_speed_cd">Kecepatan: %1$s</string>
+    <string name="player_subtitle_short">Subtitle</string>
+    <string name="player_playlist_cd">Daftar putar</string>
+    <string name="player_playlist_title_videos">Daftar Putar</string>
+    <string name="player_playlist_title_channels">Daftar Channel</string>
+    <string name="player_playlist_empty">Daftar kosong</string>
+    <string name="player_playlist_playing">Diputar</string>
 
     <!-- Pengaturan -->
     <string name="placeholder_settings_title">Pengaturan</string>

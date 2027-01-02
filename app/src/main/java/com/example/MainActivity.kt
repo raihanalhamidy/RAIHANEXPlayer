@@ -59,7 +59,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.data.AppSettings
+import com.example.core.player.PlayerQueueItem
 import com.example.core.player.PlayerSessionController
+import com.example.core.player.formatDurationMillis
 import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 import com.example.feature.local.LocalVideosScreen
@@ -152,17 +154,29 @@ private fun RaihanexApp(
         scope.launch { drawerState.close() }
     }
 
+    val allVideosLabel = stringResource(R.string.action_all_videos)
     val currentPlayback = activeMedia
     if (currentPlayback != null) {
         PlayerScreen(
             mediaUri = currentPlayback.uri,
             mediaTitle = currentPlayback.title,
             isStream = currentPlayback.isStream,
+            queueTitle = currentPlayback.queueTitle,
+            queueItems = currentPlayback.queueItems,
             seekStepSeconds = settings.seekStepSeconds,
             defaultDecoderMode = settings.decoderMode,
             subtitleStyle = settings.subtitleStyle,
             isInPipMode = isInPipMode,
             viewModel = playerViewModel,
+            onSelectQueueItem = { item ->
+                PlayerSessionController.setActiveMedia(
+                    uri = item.uri,
+                    title = item.title,
+                    isStream = item.isStream,
+                    queueTitle = currentPlayback.queueTitle,
+                    queueItems = currentPlayback.queueItems,
+                )
+            },
             onBack = { /* PlayerViewModel.stopAndRelease clears activeMedia */ },
         )
         return
@@ -217,7 +231,37 @@ private fun RaihanexApp(
                                 viewModel = localViewModel,
                                 onOpenMenu = openDrawer,
                                 onPlayVideo = { uri, title ->
-                                    PlayerSessionController.setActiveMedia(uri, title, isStream = false)
+                                    val localState = localViewModel.uiState.value
+                                    val inVisibleList = localState.visibleVideos.any { it.uri == uri }
+                                    val queueTitle = when {
+                                        !inVisibleList -> ""
+                                        localState.selectedFolder != null -> localState.selectedFolder!!.name
+                                        else -> allVideosLabel
+                                    }
+                                    val queueItems = if (inVisibleList) {
+                                        localState.visibleVideos.map { video ->
+                                            PlayerQueueItem(
+                                                id = "local_${video.id}",
+                                                uri = video.uri,
+                                                title = video.title,
+                                                subtitle = listOfNotNull(
+                                                    video.durationMillis.takeIf { it > 0L }
+                                                        ?.let { formatDurationMillis(it) },
+                                                    video.resolutionTag,
+                                                ).joinToString(" · "),
+                                                isStream = false,
+                                            )
+                                        }
+                                    } else {
+                                        emptyList()
+                                    }
+                                    PlayerSessionController.setActiveMedia(
+                                        uri = uri,
+                                        title = title,
+                                        isStream = false,
+                                        queueTitle = queueTitle,
+                                        queueItems = queueItems,
+                                    )
                                 },
                             )
                         }
@@ -232,10 +276,37 @@ private fun RaihanexApp(
                                     if (trimmed.isNotEmpty()) {
                                         val parsedUri = runCatching { Uri.parse(trimmed) }.getOrNull()
                                         if (parsedUri != null) {
+                                            val streamState = streamViewModel.uiState.value
+                                            val matchesPlaylist = streamState.channels.any {
+                                                it.streamUrl.trim() == trimmed
+                                            }
+                                            val queueTitle = if (matchesPlaylist) {
+                                                streamState.selectedPlaylist?.name.orEmpty()
+                                            } else {
+                                                ""
+                                            }
+                                            val queueItems = if (matchesPlaylist) {
+                                                streamState.channels.mapNotNull { channel ->
+                                                    val channelUri = runCatching {
+                                                        Uri.parse(channel.streamUrl.trim())
+                                                    }.getOrNull() ?: return@mapNotNull null
+                                                    PlayerQueueItem(
+                                                        id = "stream_${channel.id}",
+                                                        uri = channelUri,
+                                                        title = channel.name,
+                                                        subtitle = channel.group,
+                                                        isStream = true,
+                                                    )
+                                                }
+                                            } else {
+                                                emptyList()
+                                            }
                                             PlayerSessionController.setActiveMedia(
                                                 uri = parsedUri,
                                                 title = title,
                                                 isStream = true,
+                                                queueTitle = queueTitle,
+                                                queueItems = queueItems,
                                             )
                                         }
                                     }

@@ -11,6 +11,7 @@ import com.example.core.player.PlayerEngine
 import com.example.core.player.PlayerSessionController
 import com.example.core.player.PlayerState
 import com.example.core.player.PlayerStatus
+import com.example.core.player.VideoScaleMode
 import kotlinx.coroutines.flow.StateFlow
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -57,7 +58,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.init(getApplication(), defaultDecoderMode)
         engine.setDecoderMode(defaultDecoderMode)
         engine.applySubtitleStyle(subtitleStyle)
-        PlayerSessionController.setActiveMedia(uri, title, isStream = isStream)
+        val active = PlayerSessionController.activeMedia.value
+        PlayerSessionController.setActiveMedia(
+            uri = uri,
+            title = title,
+            isStream = isStream,
+            queueTitle = active?.queueTitle.orEmpty(),
+            queueItems = active?.queueItems.orEmpty(),
+        )
         engine.loadMedia(uri, title, isStream = isStream)
     }
 
@@ -84,7 +92,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         engine.init(getApplication(), mode)
         engine.setDecoderMode(mode)
         engine.applySubtitleStyle(configuredSubtitleStyle)
-        PlayerSessionController.setActiveMedia(uri, title, isStream = isStream)
+        PlayerSessionController.setActiveMedia(
+            uri = uri,
+            title = title,
+            isStream = isStream,
+            queueTitle = active?.queueTitle.orEmpty(),
+            queueItems = active?.queueItems.orEmpty(),
+        )
         engine.loadMedia(uri, title, isStream = isStream)
     }
 
@@ -124,6 +138,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Double) {
         engine.setPlaybackSpeed(speed)
+    }
+
+    fun setVideoScaleMode(mode: VideoScaleMode) {
+        engine.setVideoScaleMode(mode)
+    }
+
+    fun cycleVideoScaleMode() {
+        engine.setVideoScaleMode(engine.state.value.videoScaleMode.next())
     }
 
     fun refreshTracks() {

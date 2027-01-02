@@ -114,6 +114,9 @@ class MpvPlayerEngine : PlayerEngine {
     @Volatile
     private var currentSubtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings()
 
+    @Volatile
+    private var currentScaleMode: VideoScaleMode = VideoScaleMode.FIT
+
     private val lastSyncTimestampMs = AtomicLong(0L)
     private val lastTrackRefreshTimestampMs = AtomicLong(0L)
     private val loadRequestId = AtomicLong(0L)
@@ -1447,6 +1450,21 @@ class MpvPlayerEngine : PlayerEngine {
         }
     }
 
+    override fun setVideoScaleMode(mode: VideoScaleMode) {
+        currentScaleMode = mode
+        _state.update { it.copy(videoScaleMode = mode) }
+
+        mpvScope.launch {
+            val instance = mpv ?: return@launch
+            try {
+                instance.setPropertyDouble(PROP_PANSCAN, mode.panscan)
+                instance.setPropertyString(PROP_KEEPASPECT, if (mode.keepAspect) "yes" else "no")
+            } catch (_: Throwable) {
+                // Ignore if engine is releasing
+            }
+        }
+    }
+
     override fun applySubtitleStyle(style: SubtitleStyleSettings) {
         if (currentSubtitleStyle == style && !initialized) return
         currentSubtitleStyle = style
@@ -1629,10 +1647,12 @@ class MpvPlayerEngine : PlayerEngine {
             needsVoRebind = false
         }
 
+        currentScaleMode = VideoScaleMode.FIT
         // Reset exposed UI state immediately so switching between Stream and Local leaves zero stale data
         _state.value = PlayerState(
             decoderMode = currentDecoderMode,
             activeHwdec = resolveMpvHwdec(currentDecoderMode),
+            videoScaleMode = VideoScaleMode.FIT,
         )
 
         if (instance == null) return
@@ -1704,6 +1724,8 @@ class MpvPlayerEngine : PlayerEngine {
         private const val PROP_USER_AGENT = "user-agent"
         private const val PROP_REFERRER = "referrer"
         private const val PROP_HTTP_HEADER_FIELDS = "http-header-fields"
+        private const val PROP_PANSCAN = "panscan"
+        private const val PROP_KEEPASPECT = "keepaspect"
         private const val DEFAULT_USER_AGENT = "RAIHANEX-Player/1.0"
         private const val BORDER_STYLE_BOX = "opaque-box"
         private const val BORDER_STYLE_OUTLINE = "outline-and-shadow"

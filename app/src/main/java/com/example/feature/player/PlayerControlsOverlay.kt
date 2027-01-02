@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,20 +22,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +65,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,13 +80,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
 import com.example.core.data.DecoderMode
-import com.example.core.player.PlayerStatus
+import com.example.core.player.VideoScaleMode
 import com.example.core.player.formatDurationSeconds
 import com.example.core.theme.JetBrainsMonoFamily
 import com.example.core.theme.RaihanexAlpha
 import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.TimecodeTextStyle
+import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Fullscreen minimalist player overlay wrapper with thin top/bottom black gradients.
@@ -90,16 +104,25 @@ fun PlayerControlsOverlay(
     isBuffering: Boolean,
     isLoading: Boolean,
     decoderMode: DecoderMode,
+    playbackSpeed: Double,
+    videoScaleMode: VideoScaleMode,
     hasActiveSubtitle: Boolean,
+    moreMenuExpanded: Boolean,
     seekStepSeconds: Int,
     displayedPositionSeconds: Double,
     durationSeconds: Double,
     displayedProgress: Float,
     bufferedProgress: Float,
     onBack: () -> Unit,
-    onToggleDecoder: () -> Unit,
     onEnterPip: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onLockScreen: () -> Unit,
+    onMoreMenuExpandedChange: (Boolean) -> Unit,
+    onToggleDecoder: () -> Unit,
+    onCycleScaleMode: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit,
     onOpenTracks: () -> Unit,
+    onOpenPlaylist: () -> Unit,
     onSeekBy: (Double) -> Unit,
     onTogglePlayPause: () -> Unit,
     onScrubChange: (Float) -> Unit,
@@ -114,8 +137,8 @@ fun PlayerControlsOverlay(
             .background(
                 Brush.verticalGradient(
                     0f to RaihanexOverlayColors.scrimTop,
-                    0.24f to RaihanexOverlayColors.scrimMid,
-                    0.76f to RaihanexOverlayColors.scrimMid,
+                    0.26f to RaihanexOverlayColors.scrimMid,
+                    0.68f to RaihanexOverlayColors.scrimMid,
                     1f to RaihanexOverlayColors.scrimBottom,
                 ),
             )
@@ -128,11 +151,13 @@ fun PlayerControlsOverlay(
         PlayerTopBar(
             title = title,
             decoderMode = decoderMode,
-            hasActiveSubtitle = hasActiveSubtitle,
+            moreMenuExpanded = moreMenuExpanded,
             onBack = onBack,
-            onToggleDecoder = onToggleDecoder,
             onEnterPip = onEnterPip,
-            onOpenTracks = onOpenTracks,
+            onToggleOrientation = onToggleOrientation,
+            onLockScreen = onLockScreen,
+            onMoreMenuExpandedChange = onMoreMenuExpandedChange,
+            onToggleDecoder = onToggleDecoder,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -155,27 +180,38 @@ fun PlayerControlsOverlay(
             durationSeconds = durationSeconds,
             displayedProgress = displayedProgress,
             bufferedProgress = bufferedProgress,
+            videoScaleMode = videoScaleMode,
+            playbackSpeed = playbackSpeed,
+            hasActiveSubtitle = hasActiveSubtitle,
+            onCycleScaleMode = onCycleScaleMode,
+            onCyclePlaybackSpeed = onCyclePlaybackSpeed,
+            onOpenTracks = onOpenTracks,
+            onOpenPlaylist = onOpenPlaylist,
             onScrubChange = onScrubChange,
             onScrubFinished = onScrubFinished,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = spacing.xs),
+                .padding(bottom = spacing.xxs),
         )
     }
 }
 
 /**
- * Top bar: Back arrow, single-line ellipsized title, and compact HW/SW, PiP, and track actions.
+ * Top bar:
+ * - Left: Back arrow and single-line ellipsized title.
+ * - Right (in order): PiP (Mini screen), Rotate, Lock screen, and Overflow (⋮) menu.
  */
 @Composable
 fun PlayerTopBar(
     title: String,
     decoderMode: DecoderMode,
-    hasActiveSubtitle: Boolean,
+    moreMenuExpanded: Boolean,
     onBack: () -> Unit,
-    onToggleDecoder: () -> Unit,
     onEnterPip: () -> Unit,
-    onOpenTracks: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onLockScreen: () -> Unit,
+    onMoreMenuExpandedChange: (Boolean) -> Unit,
+    onToggleDecoder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = RaihanexTheme.colors
@@ -186,7 +222,7 @@ fun PlayerTopBar(
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(spacing.xxs),
     ) {
         IconButton(
             onClick = onBack,
@@ -206,46 +242,11 @@ fun PlayerTopBar(
             color = RaihanexOverlayColors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = spacing.sm),
         )
 
-        // Compact HW / SW decoder toggle pill (>= 48.dp touch target)
-        Box(
-            modifier = Modifier
-                .height(sizes.minTouchTarget)
-                .clickable(onClick = onToggleDecoder)
-                .testTag("player_decoder_toggle_button"),
-            contentAlignment = Alignment.Center,
-        ) {
-            val isSoftware = decoderMode == DecoderMode.SOFTWARE
-            Surface(
-                shape = RoundedCornerShape(radii.pill),
-                color = RaihanexOverlayColors.pillFill,
-                border = BorderStroke(
-                    width = sizes.hairline,
-                    color = if (isSoftware) {
-                        colors.warning.copy(alpha = RaihanexAlpha.warningBorder)
-                    } else {
-                        RaihanexOverlayColors.pillBorder
-                    },
-                ),
-            ) {
-                Text(
-                    text = decoderMode.shortBadge,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = if (isSoftware) colors.warning else RaihanexOverlayColors.textPrimary,
-                    modifier = Modifier.padding(
-                        horizontal = sizes.pillHorizontalPadding,
-                        vertical = sizes.pillVerticalPadding,
-                    ),
-                )
-            }
-        }
-
-        // Picture-in-Picture icon (>= 48.dp touch target)
         IconButton(
             onClick = onEnterPip,
             modifier = Modifier.testTag("player_pip_button"),
@@ -258,23 +259,116 @@ fun PlayerTopBar(
             )
         }
 
-        // Audio & Subtitle picker icon (>= 48.dp touch target)
         IconButton(
-            onClick = onOpenTracks,
-            modifier = Modifier.testTag("player_tracks_button"),
+            onClick = onToggleOrientation,
+            modifier = Modifier.testTag("player_rotate_button"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Subtitles,
-                contentDescription = stringResource(R.string.player_tracks_button),
-                tint = if (hasActiveSubtitle) colors.primary else RaihanexOverlayColors.iconPrimary,
-                modifier = Modifier.size(sizes.iconLg),
+                imageVector = Icons.Rounded.ScreenRotation,
+                contentDescription = stringResource(R.string.player_rotate_cd),
+                tint = RaihanexOverlayColors.iconPrimary,
+                modifier = Modifier.size(sizes.iconMd),
             )
+        }
+
+        IconButton(
+            onClick = onLockScreen,
+            modifier = Modifier.testTag("player_lock_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LockOpen,
+                contentDescription = stringResource(R.string.player_lock_cd),
+                tint = RaihanexOverlayColors.iconPrimary,
+                modifier = Modifier.size(sizes.iconMd),
+            )
+        }
+
+        Box {
+            IconButton(
+                onClick = { onMoreMenuExpandedChange(true) },
+                modifier = Modifier.testTag("player_more_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.player_more_cd),
+                    tint = RaihanexOverlayColors.iconPrimary,
+                    modifier = Modifier.size(sizes.iconMd),
+                )
+            }
+
+            DropdownMenu(
+                expanded = moreMenuExpanded,
+                onDismissRequest = { onMoreMenuExpandedChange(false) },
+                containerColor = colors.surfaceElevated,
+                shape = RoundedCornerShape(radii.lg),
+                border = BorderStroke(sizes.hairline, colors.outlineSubtle),
+                modifier = Modifier.widthIn(min = sizes.playerMenuWidth),
+            ) {
+                val isSoftware = decoderMode == DecoderMode.SOFTWARE
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Memory,
+                            contentDescription = null,
+                            tint = if (isSoftware) colors.warning else colors.textSecondary,
+                            modifier = Modifier.size(sizes.iconMd),
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.player_menu_decoder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                        )
+                    },
+                    trailingIcon = {
+                        Surface(
+                            shape = RoundedCornerShape(radii.pill),
+                            color = if (isSoftware) {
+                                colors.warning.copy(alpha = RaihanexAlpha.errorBackground)
+                            } else {
+                                colors.primaryMuted
+                            },
+                            border = BorderStroke(
+                                width = sizes.hairline,
+                                color = if (isSoftware) {
+                                    colors.warning.copy(alpha = RaihanexAlpha.warningBorder)
+                                } else {
+                                    colors.primary.copy(alpha = RaihanexAlpha.activeBorder)
+                                },
+                            ),
+                        ) {
+                            Text(
+                                text = decoderMode.shortBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (isSoftware) colors.warning else colors.primary,
+                                modifier = Modifier.padding(
+                                    horizontal = sizes.pillHorizontalPadding,
+                                    vertical = sizes.badgeVerticalPadding,
+                                ),
+                            )
+                        }
+                    },
+                    onClick = {
+                        onMoreMenuExpandedChange(false)
+                        onToggleDecoder()
+                    },
+                    modifier = Modifier
+                        .height(sizes.minTouchTarget)
+                        .testTag("player_decoder_toggle_button"),
+                )
+            }
         }
     }
 }
 
 /**
- * Center controls: -Xs, proportional Play/Pause, and +Xs with light translucency.
+ * Center controls:
+ * - Rewind (-Xs) and Forward (+Xs) circular buttons with thin translucent border.
+ * - Solid theme-accent Play/Pause circular button in the center.
  */
 @Composable
 fun PlayerCenterControls(
@@ -297,7 +391,7 @@ fun PlayerCenterControls(
         horizontalArrangement = Arrangement.spacedBy(spacing.playerCenterGap),
     ) {
         if (!isLiveStream) {
-            TranslucentSeekButton(
+            BorderedSeekButton(
                 isForward = false,
                 seconds = seekStepSeconds,
                 onClick = onRewind,
@@ -307,7 +401,7 @@ fun PlayerCenterControls(
 
         Surface(
             shape = CircleShape,
-            color = colors.primary.copy(alpha = RaihanexAlpha.overlayPlayFill),
+            color = colors.primary,
             modifier = Modifier
                 .size(sizes.playerPlayButton)
                 .clip(CircleShape)
@@ -335,7 +429,7 @@ fun PlayerCenterControls(
         }
 
         if (!isLiveStream) {
-            TranslucentSeekButton(
+            BorderedSeekButton(
                 isForward = true,
                 seconds = seekStepSeconds,
                 onClick = onForward,
@@ -346,7 +440,7 @@ fun PlayerCenterControls(
 }
 
 @Composable
-private fun TranslucentSeekButton(
+private fun BorderedSeekButton(
     isForward: Boolean,
     seconds: Int,
     onClick: () -> Unit,
@@ -364,15 +458,19 @@ private fun TranslucentSeekButton(
         stringResource(R.string.player_rewind_dynamic_cd, seconds)
     }
 
-    Box(
+    Surface(
+        shape = CircleShape,
+        color = RaihanexOverlayColors.seekButtonFill,
+        border = BorderStroke(
+            width = sizes.hairline,
+            color = RaihanexOverlayColors.seekButtonBorder,
+        ),
         modifier = Modifier
             .size(sizes.playerSeekButton)
             .clip(CircleShape)
-            .background(RaihanexOverlayColors.seekButtonFill)
             .semantics { contentDescription = contentDesc }
             .clickable(onClick = onClick)
             .testTag(testTag),
-        contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -398,8 +496,11 @@ private fun TranslucentSeekButton(
 }
 
 /**
- * Bottom bar: elapsed time, responsive thin seekbar, and total duration
- * (or a clean minimal LIVE indicator for live streams).
+ * Bottom bar:
+ * - Thin seekbar with vertical theme-accent thumb (or LIVE indicator for live streams).
+ * - Elapsed time (start) and total duration (end).
+ * - Left-aligned pills: Scale, Speed (hidden on LIVE), Subtitle.
+ * - Right-aligned icon-only Playlist button.
  */
 @Composable
 fun PlayerBottomBar(
@@ -410,6 +511,13 @@ fun PlayerBottomBar(
     durationSeconds: Double,
     displayedProgress: Float,
     bufferedProgress: Float,
+    videoScaleMode: VideoScaleMode,
+    playbackSpeed: Double,
+    hasActiveSubtitle: Boolean,
+    onCycleScaleMode: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit,
+    onOpenTracks: () -> Unit,
+    onOpenPlaylist: () -> Unit,
     onScrubChange: (Float) -> Unit,
     onScrubFinished: () -> Unit,
     modifier: Modifier = Modifier,
@@ -417,73 +525,298 @@ fun PlayerBottomBar(
     val colors = RaihanexTheme.colors
     val spacing = RaihanexTheme.spacing
     val sizes = RaihanexTheme.sizes
+    val safePosition = if (displayedPositionSeconds.isFinite()) {
+        displayedPositionSeconds.coerceAtLeast(0.0)
+    } else {
+        0.0
+    }
+    val safeDuration = if (durationSeconds.isFinite()) {
+        durationSeconds.coerceAtLeast(0.0)
+    } else {
+        0.0
+    }
 
-    if (isLiveStream) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(sizes.minTouchTarget)
-                .testTag("player_live_status_bar"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
-        ) {
-            Box(
+    val scaleLabel = when (videoScaleMode) {
+        VideoScaleMode.FIT -> stringResource(R.string.player_scale_fit)
+        VideoScaleMode.CROP -> stringResource(R.string.player_scale_crop)
+        VideoScaleMode.STRETCH -> stringResource(R.string.player_scale_stretch)
+    }
+    val speedLabel = formatPlaybackSpeed(playbackSpeed)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(spacing.xxs),
+    ) {
+        if (isLiveStream) {
+            Row(
                 modifier = Modifier
-                    .size(sizes.liveDotSize)
-                    .clip(CircleShape)
-                    .background(colors.primary),
-            )
-            Text(
-                text = if (isBuffering || isLoading) {
-                    stringResource(R.string.player_live_buffering)
-                } else {
-                    stringResource(R.string.player_live_badge)
-                },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = RaihanexOverlayColors.textPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            if (displayedPositionSeconds > 0.0) {
+                    .fillMaxWidth()
+                    .padding(bottom = spacing.xs)
+                    .testTag("player_live_status_bar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(sizes.liveDotSize)
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                )
                 Text(
-                    text = formatDurationSeconds(displayedPositionSeconds),
+                    text = if (isBuffering || isLoading) {
+                        stringResource(R.string.player_live_buffering)
+                    } else {
+                        stringResource(R.string.player_live_badge)
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = RaihanexOverlayColors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (safePosition > 0.0) {
+                    Text(
+                        text = formatDurationSeconds(safePosition),
+                        style = TimecodeTextStyle,
+                        color = RaihanexOverlayColors.textSecondary,
+                    )
+                }
+            }
+        } else {
+            ThinVideoSeekbar(
+                progress = displayedProgress,
+                bufferedProgress = bufferedProgress,
+                enabled = safeDuration > 0.0,
+                activeTrackColor = colors.primary,
+                bufferedTrackColor = RaihanexOverlayColors.seekbarBuffered,
+                inactiveTrackColor = RaihanexOverlayColors.seekbarInactive,
+                onValueChange = onScrubChange,
+                onValueChangeFinished = onScrubFinished,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("player_seekbar"),
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatDurationSeconds(safePosition),
+                    style = TimecodeTextStyle,
+                    color = RaihanexOverlayColors.textPrimary,
+                )
+                Text(
+                    text = formatDurationSeconds(safeDuration),
                     style = TimecodeTextStyle,
                     color = RaihanexOverlayColors.textSecondary,
                 )
             }
         }
-    } else {
-        Row(
-            modifier = modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.md),
-        ) {
-            Text(
-                text = formatDurationSeconds(displayedPositionSeconds),
-                style = TimecodeTextStyle,
-                color = RaihanexOverlayColors.textPrimary,
-            )
 
-            ThinVideoSeekbar(
-                progress = displayedProgress,
-                bufferedProgress = bufferedProgress,
-                enabled = durationSeconds > 0.0,
-                activeTrackColor = colors.primary,
-                bufferedTrackColor = RaihanexOverlayColors.seekbarBuffered,
-                inactiveTrackColor = RaihanexOverlayColors.seekbarInactive,
-                thumbColor = RaihanexOverlayColors.white,
-                onValueChange = onScrubChange,
-                onValueChangeFinished = onScrubFinished,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("player_seekbar"),
-            )
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            ) {
+                PlayerActionPill(
+                    label = scaleLabel,
+                    icon = Icons.Rounded.AspectRatio,
+                    contentDesc = stringResource(R.string.player_scale_cd, scaleLabel),
+                    highlighted = videoScaleMode != VideoScaleMode.FIT,
+                    onClick = onCycleScaleMode,
+                    testTag = "player_scale_button",
+                )
 
-            Text(
-                text = formatDurationSeconds(durationSeconds),
-                style = TimecodeTextStyle,
-                color = RaihanexOverlayColors.textSecondary,
+                if (!isLiveStream) {
+                    PlayerActionPill(
+                        label = speedLabel,
+                        icon = null,
+                        contentDesc = stringResource(R.string.player_speed_cd, speedLabel),
+                        highlighted = abs(playbackSpeed - 1.0) >= 0.05,
+                        useMonospace = true,
+                        onClick = onCyclePlaybackSpeed,
+                        testTag = "player_speed_button",
+                    )
+                }
+
+                PlayerActionPill(
+                    label = stringResource(R.string.player_subtitle_short),
+                    icon = Icons.Rounded.Subtitles,
+                    contentDesc = stringResource(R.string.player_tracks_button),
+                    highlighted = hasActiveSubtitle,
+                    onClick = onOpenTracks,
+                    testTag = "player_tracks_button",
+                )
+            }
+
+            IconButton(
+                onClick = onOpenPlaylist,
+                modifier = Modifier.testTag("player_playlist_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = stringResource(R.string.player_playlist_cd),
+                    tint = RaihanexOverlayColors.iconPrimary,
+                    modifier = Modifier.size(sizes.iconLg),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerActionPill(
+    label: String,
+    icon: ImageVector?,
+    contentDesc: String,
+    highlighted: Boolean,
+    useMonospace: Boolean = false,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
+    Box(
+        modifier = Modifier
+            .height(sizes.minTouchTarget)
+            .semantics { contentDescription = contentDesc }
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(radii.pill),
+            color = RaihanexOverlayColors.pillFill,
+            border = BorderStroke(
+                width = sizes.hairline,
+                color = if (highlighted) {
+                    colors.primary.copy(alpha = RaihanexAlpha.activeBorder)
+                } else {
+                    RaihanexOverlayColors.pillBorder
+                },
+            ),
+            modifier = Modifier.height(sizes.playerPillVisualHeight),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = sizes.playerPillHorizontalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (highlighted) colors.primary else RaihanexOverlayColors.iconPrimary,
+                        modifier = Modifier.size(sizes.iconXs),
+                    )
+                }
+                Text(
+                    text = label,
+                    style = if (useMonospace) {
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    } else {
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                        )
+                    },
+                    color = if (highlighted) colors.primary else RaihanexOverlayColors.textPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Minimal compact unlock button shown while screen lock mode is active.
+ */
+@Composable
+fun PlayerUnlockButton(
+    onUnlock: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = RaihanexTheme.colors
+    val sizes = RaihanexTheme.sizes
+    val spacing = RaihanexTheme.spacing
+
+    Box(
+        modifier = modifier
+            .displayCutoutPadding()
+            .padding(
+                horizontal = spacing.playerHorizontal,
+                vertical = spacing.playerVertical,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(sizes.minTouchTarget)
+                .clip(CircleShape)
+                .clickable(onClick = onUnlock)
+                .testTag("player_unlock_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = RaihanexOverlayColors.unlockButtonFill,
+                border = BorderStroke(
+                    width = sizes.hairline,
+                    color = colors.primary.copy(alpha = RaihanexAlpha.activeBorder),
+                ),
+                modifier = Modifier.size(sizes.playerLockButtonVisualSize),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = stringResource(R.string.player_unlock_cd),
+                        tint = colors.primary,
+                        modifier = Modifier.size(sizes.iconMd),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Brief translucent center Play/Pause badge flashed on double-tap gestures.
+ */
+@Composable
+fun DoubleTapFeedbackBadge(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val sizes = RaihanexTheme.sizes
+
+    Surface(
+        shape = CircleShape,
+        color = RaihanexOverlayColors.doubleTapFeedbackFill,
+        border = BorderStroke(sizes.hairline, RaihanexOverlayColors.seekButtonBorder),
+        modifier = modifier
+            .size(sizes.playerFeedbackCircle)
+            .testTag("player_double_tap_feedback"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                contentDescription = null,
+                tint = RaihanexOverlayColors.iconPrimary,
+                modifier = Modifier.size(sizes.playerFeedbackIcon),
             )
         }
     }
@@ -569,51 +902,7 @@ fun PlayerLoadingTopBar(
 }
 
 /**
- * Compact 2.0x speed boost indicator displayed at top-center while holding side zones.
- */
-@Composable
-fun SpeedBoostPill(
-    modifier: Modifier = Modifier,
-) {
-    val colors = RaihanexTheme.colors
-    val spacing = RaihanexTheme.spacing
-    val sizes = RaihanexTheme.sizes
-    val radii = RaihanexTheme.radii
-
-    Surface(
-        shape = RoundedCornerShape(radii.pill),
-        color = RaihanexOverlayColors.pillFill,
-        border = BorderStroke(sizes.hairline, RaihanexOverlayColors.pillBorder),
-        modifier = modifier.testTag("player_speed_2x_pill"),
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = spacing.md,
-                vertical = sizes.pillVerticalPadding,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.xs),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FastForward,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(sizes.iconXs),
-            )
-            Text(
-                text = stringResource(R.string.player_speed_2x_badge),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = RaihanexOverlayColors.textPrimary,
-            )
-        }
-    }
-}
-
-/**
- * Responsive custom thin seekbar with minimum 48.dp touch target height.
+ * Responsive custom thin seekbar with vertical accent bar thumb and minimum 48.dp touch target.
  */
 @Composable
 private fun ThinVideoSeekbar(
@@ -623,17 +912,21 @@ private fun ThinVideoSeekbar(
     activeTrackColor: Color,
     bufferedTrackColor: Color,
     inactiveTrackColor: Color,
-    thumbColor: Color,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sizes = RaihanexTheme.sizes
     var dragging by remember { mutableStateOf(false) }
-    val thumbRadius by animateDpAsState(
-        targetValue = if (dragging) sizes.seekbarThumbDragRadius else sizes.seekbarThumbIdleRadius,
+    val thumbWidth by animateDpAsState(
+        targetValue = if (dragging) sizes.seekbarVerticalThumbWidthDrag else sizes.seekbarVerticalThumbWidthIdle,
         animationSpec = spring(),
-        label = "seekbar_thumb_radius",
+        label = "seekbar_thumb_width",
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (dragging) sizes.seekbarVerticalThumbHeightDrag else sizes.seekbarVerticalThumbHeightIdle,
+        animationSpec = spring(),
+        label = "seekbar_thumb_height",
     )
     val seekbarLabel = stringResource(R.string.player_seekbar_label)
 
@@ -704,7 +997,7 @@ private fun ThinVideoSeekbar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(sizes.seekbarCanvasHeight),
+                .height(sizes.seekbarDragHaloHeight),
         ) {
             val trackHeightPx = sizes.seekbarTrackHeight.toPx()
             val trackTop = (size.height - trackHeightPx) / 2f
@@ -737,32 +1030,31 @@ private fun ThinVideoSeekbar(
                 )
             }
 
-            val thumbRadiusPx = thumbRadius.toPx()
-            val thumbCenter = Offset(
-                x = activeWidth.coerceIn(
-                    thumbRadiusPx,
-                    (widthPx - thumbRadiusPx).coerceAtLeast(thumbRadiusPx),
-                ),
-                y = size.height / 2f,
+            val thumbWidthPx = thumbWidth.toPx()
+            val thumbHeightPx = thumbHeight.toPx()
+            val thumbCornerPx = sizes.seekbarThumbCornerRadius.toPx()
+            val centerY = size.height / 2f
+            val thumbCenterX = activeWidth.coerceIn(
+                thumbWidthPx / 2f,
+                (widthPx - thumbWidthPx / 2f).coerceAtLeast(thumbWidthPx / 2f),
             )
+
             if (dragging) {
-                drawCircle(
+                val haloWidthPx = sizes.seekbarDragHaloWidth.toPx()
+                val haloHeightPx = sizes.seekbarDragHaloHeight.toPx()
+                drawRoundRect(
                     color = activeTrackColor.copy(alpha = RaihanexAlpha.overlayTrackActiveHalo),
-                    radius = (thumbRadius + sizes.seekbarDragHaloExpand).toPx(),
-                    center = thumbCenter,
+                    topLeft = Offset(thumbCenterX - haloWidthPx / 2f, centerY - haloHeightPx / 2f),
+                    size = Size(haloWidthPx, haloHeightPx),
+                    cornerRadius = CornerRadius(haloWidthPx / 2f, haloWidthPx / 2f),
                 )
             }
-            drawCircle(
+
+            drawRoundRect(
                 color = activeTrackColor,
-                radius = thumbRadiusPx,
-                center = thumbCenter,
-            )
-            drawCircle(
-                color = thumbColor,
-                radius = (thumbRadius - sizes.seekbarThumbInnerInset)
-                    .coerceAtLeast(sizes.seekbarThumbMinInnerRadius)
-                    .toPx(),
-                center = thumbCenter,
+                topLeft = Offset(thumbCenterX - thumbWidthPx / 2f, centerY - thumbHeightPx / 2f),
+                size = Size(thumbWidthPx, thumbHeightPx),
+                cornerRadius = CornerRadius(thumbCornerPx, thumbCornerPx),
             )
         }
     }
@@ -893,4 +1185,14 @@ fun PlayerErrorOverlay(
             }
         }
     }
+}
+
+private fun formatPlaybackSpeed(speed: Double): String = when {
+    !speed.isFinite() -> "1.0x"
+    abs(speed - 0.75) < 0.05 -> "0.75x"
+    abs(speed - 1.0) < 0.05 -> "1.0x"
+    abs(speed - 1.25) < 0.05 -> "1.25x"
+    abs(speed - 1.5) < 0.05 -> "1.5x"
+    abs(speed - 2.0) < 0.05 -> "2.0x"
+    else -> String.format(Locale.US, "%.2fx", speed).replace(".00x", ".0x")
 }

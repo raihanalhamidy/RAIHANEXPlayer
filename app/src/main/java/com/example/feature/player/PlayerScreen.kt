@@ -19,14 +19,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -36,16 +33,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -60,30 +55,36 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.data.DecoderMode
 import com.example.core.data.SubtitleStyleSettings
+import com.example.core.player.PlayerQueueItem
 import com.example.core.player.PlayerStatus
 import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
-private const val HOLD_SPEED_DELAY_MS = 280L
-private const val BOOST_SPEED = 2.0
 private const val NORMAL_SPEED = 1.0
+private const val CONTROLS_AUTO_HIDE_MS = 4000L
+private const val UNLOCK_BUTTON_AUTO_HIDE_MS = 3000L
+private const val DOUBLE_TAP_FEEDBACK_MS = 650L
+private val PLAYBACK_SPEED_STEPS = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
 
 @Composable
 fun PlayerScreen(
     mediaUri: Uri,
     mediaTitle: String,
     isStream: Boolean = false,
+    queueTitle: String = "",
+    queueItems: List<PlayerQueueItem> = emptyList(),
     seekStepSeconds: Int,
     defaultDecoderMode: DecoderMode,
     subtitleStyle: SubtitleStyleSettings,
     isInPipMode: Boolean = false,
     viewModel: PlayerViewModel,
+    onSelectQueueItem: (PlayerQueueItem) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RaihanexTheme.colors
     val spacing = RaihanexTheme.spacing
@@ -91,10 +92,18 @@ fun PlayerScreen(
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var unlockButtonVisible by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     var trackSheetVisible by remember { mutableStateOf(false) }
+    var playlistSheetVisible by remember { mutableStateOf(false) }
+    var isLandscape by remember { mutableStateOf(true) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubProgress by remember { mutableFloatStateOf(0f) }
-    var isSpeedBoosted by remember { mutableStateOf(false) }
+
+    var doubleTapFeedbackVisible by remember { mutableStateOf(false) }
+    var doubleTapFeedbackPlaying by remember { mutableStateOf(true) }
+    var doubleTapFeedbackToken by remember { mutableIntStateOf(0) }
 
     val enterPipMode: () -> Unit = {
         val activity = context.findActivity()
@@ -102,12 +111,11 @@ fun PlayerScreen(
             PackageManager.FEATURE_PICTURE_IN_PICTURE,
         )
         if (activity != null && supportsPip) {
-            if (isSpeedBoosted) {
-                isSpeedBoosted = false
-                viewModel.setPlaybackSpeed(NORMAL_SPEED)
-            }
+            moreMenuExpanded = false
             trackSheetVisible = false
+            playlistSheetVisible = false
             controlsVisible = false
+            unlockButtonVisible = false
             val aspectRatio = computeSafePipAspectRatio(
                 width = playerState.videoWidth,
                 height = playerState.videoHeight,
@@ -120,7 +128,7 @@ fun PlayerScreen(
             } catch (_: IllegalStateException) {
                 false
             }
-            if (!entered) {
+            if (!entered && !isLocked) {
                 controlsVisible = true
             }
         } else {
@@ -132,16 +140,31 @@ fun PlayerScreen(
         }
     }
 
-    val exitPlayer: () -> Unit = {
-        if (isSpeedBoosted) {
-            isSpeedBoosted = false
-            viewModel.setPlaybackSpeed(NORMAL_SPEED)
+    val toggleOrientation: () -> Unit = {
+        val activity = context.findActivity()
+        val nextLandscape = !isLandscape
+        isLandscape = nextLandscape
+        activity?.requestedOrientation = if (nextLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+        controlsVisible = true
+    }
+
+    val exitPlayer: () -> Unit = {
         viewModel.stopAndRelease()
         onBack()
     }
 
-    BackHandler(enabled = !trackSheetVisible && !isInPipMode, onBack = exitPlayer)
+    val anySheetOpen = trackSheetVisible || playlistSheetVisible
+    BackHandler(enabled = !anySheetOpen && !isInPipMode) {
+        if (isLocked) {
+            unlockButtonVisible = true
+        } else {
+            exitPlayer()
+        }
+    }
 
     // Load selected media only if not already loaded in the shared session engine
     LaunchedEffect(mediaUri, isStream) {
@@ -159,12 +182,11 @@ fun PlayerScreen(
         viewModel.applySubtitleStyle(subtitleStyle)
     }
 
-    // Lock fullscreen landscape orientation, keep screen awake, and hide system bars
+    // Set fullscreen landscape orientation on enter, keep screen awake, hide system bars,
+    // and restore SCREEN_ORIENTATION_UNSPECIFIED when exiting the player.
     DisposableEffect(view) {
         val activity = context.findActivity()
         val window = activity?.window
-        val previousOrientation = activity?.requestedOrientation
-            ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -178,21 +200,24 @@ fun PlayerScreen(
             viewModel.setPlaybackSpeed(NORMAL_SPEED)
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = previousOrientation
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     // Sync overlays & system bars on PiP enter/exit without reloading libmpv
     LaunchedEffect(isInPipMode) {
         if (isInPipMode) {
+            moreMenuExpanded = false
             trackSheetVisible = false
+            playlistSheetVisible = false
             controlsVisible = false
-            if (isSpeedBoosted) {
-                isSpeedBoosted = false
-                viewModel.setPlaybackSpeed(NORMAL_SPEED)
-            }
+            unlockButtonVisible = false
         } else {
-            controlsVisible = true
+            if (isLocked) {
+                unlockButtonVisible = true
+            } else {
+                controlsVisible = true
+            }
             val window = context.findActivity()?.window
             window?.let {
                 val controller = WindowCompat.getInsetsController(it, view)
@@ -212,10 +237,6 @@ fun PlayerScreen(
             val activity = context.findActivity()
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (isSpeedBoosted) {
-                        isSpeedBoosted = false
-                        viewModel.setPlaybackSpeed(NORMAL_SPEED)
-                    }
                     val currentlyInPip = isInPipMode || (activity?.isInPictureInPictureMode == true)
                     if (!currentlyInPip) {
                         viewModel.pause()
@@ -242,29 +263,55 @@ fun PlayerScreen(
     // Auto-hide controls while playing
     LaunchedEffect(
         controlsVisible,
+        isLocked,
         playerState.isPlaying,
         isScrubbing,
+        moreMenuExpanded,
         trackSheetVisible,
-        isSpeedBoosted,
+        playlistSheetVisible,
         isInPipMode,
         playerState.status,
     ) {
         if (!isInPipMode &&
+            !isLocked &&
             controlsVisible &&
             playerState.isPlaying &&
             !isScrubbing &&
+            !moreMenuExpanded &&
             !trackSheetVisible &&
-            !isSpeedBoosted &&
+            !playlistSheetVisible &&
             playerState.status is PlayerStatus.Ready
         ) {
-            delay(4000L)
+            delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
     }
 
+    // Auto-hide temporary unlock button while locked
+    LaunchedEffect(isLocked, unlockButtonVisible) {
+        if (isLocked && unlockButtonVisible) {
+            delay(UNLOCK_BUTTON_AUTO_HIDE_MS)
+            unlockButtonVisible = false
+        }
+    }
+
+    // Auto-dismiss brief double-tap play/pause feedback badge
+    LaunchedEffect(doubleTapFeedbackToken) {
+        if (doubleTapFeedbackToken > 0) {
+            doubleTapFeedbackVisible = true
+            delay(DOUBLE_TAP_FEEDBACK_MS)
+            doubleTapFeedbackVisible = false
+        }
+    }
+
+    val safeDurationSeconds = if (playerState.durationSeconds.isFinite()) {
+        playerState.durationSeconds.coerceAtLeast(0.0)
+    } else {
+        0.0
+    }
     val displayedProgress = if (isScrubbing) scrubProgress else playerState.progress
-    val displayedPosition = if (isScrubbing && playerState.durationSeconds > 0.0) {
-        scrubProgress * playerState.durationSeconds
+    val displayedPosition = if (isScrubbing && safeDurationSeconds > 0.0) {
+        scrubProgress * safeDurationSeconds
     } else {
         playerState.positionSeconds
     }
@@ -323,66 +370,31 @@ fun PlayerScreen(
             },
         )
 
-        // 2. Tap & Hold-to-Speed (2.0x) gesture layer below buttons/seekbar
+        // 2. Single-tap (toggle controls / unlock button) & Double-tap (Play/Pause) gesture layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(errorState, trackSheetVisible, isInPipMode, playerState.isLiveStream) {
-                    if (isInPipMode || errorState != null || trackSheetVisible) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = true,
-                            pass = PointerEventPass.Main,
+                .pointerInput(errorState, anySheetOpen, isInPipMode, isLocked) {
+                    if (isInPipMode || errorState != null || anySheetOpen) return@pointerInput
+                    if (isLocked) {
+                        detectTapGestures(
+                            onTap = {
+                                unlockButtonVisible = !unlockButtonVisible
+                            },
                         )
-                        if (down.isConsumed) return@awaitEachGesture
-
-                        val touchSlop = viewConfiguration.touchSlop
-                        val isSideZone = !playerState.isLiveStream &&
-                            (down.position.x <= size.width * 0.44f ||
-                                down.position.x >= size.width * 0.56f)
-
-                        val earlyOutcome = withTimeoutOrNull(HOLD_SPEED_DELAY_MS) {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: return@withTimeoutOrNull "cancelled"
-                                if (change.isConsumed) return@withTimeoutOrNull "consumed"
-                                if (!change.pressed) return@withTimeoutOrNull "tap"
-                                if ((change.position - down.position).getDistance() > touchSlop) {
-                                    return@withTimeoutOrNull "moved"
-                                }
-                            }
-                        }
-
-                        if (earlyOutcome == null) {
-                            if (isSideZone) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                isSpeedBoosted = true
-                                viewModel.setPlaybackSpeed(BOOST_SPEED)
-                                try {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (change.isConsumed) break
-                                        change.consume()
-                                        if (!change.pressed) break
-                                    }
-                                } finally {
-                                    isSpeedBoosted = false
-                                    viewModel.setPlaybackSpeed(NORMAL_SPEED)
-                                }
-                            } else {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: break
-                                    if (!change.pressed) break
-                                }
-                            }
-                        } else if (earlyOutcome == "tap") {
-                            controlsVisible = !controlsVisible
-                        }
+                    } else {
+                        detectTapGestures(
+                            onTap = {
+                                moreMenuExpanded = false
+                                controlsVisible = !controlsVisible
+                            },
+                            onDoubleTap = {
+                                val nextPlaying = !playerState.isPlaying
+                                doubleTapFeedbackPlaying = nextPlaying
+                                doubleTapFeedbackToken++
+                                viewModel.togglePlayPause()
+                            },
+                        )
                     }
                 },
         )
@@ -410,7 +422,7 @@ fun PlayerScreen(
         }
 
         // 3b. Persistent Back & HW+/SW switch while loading even if overlay controls are hidden
-        if (!isInPipMode && isLoadingMedia && !controlsVisible && !trackSheetVisible) {
+        if (!isInPipMode && !isLocked && isLoadingMedia && !controlsVisible && !anySheetOpen) {
             PlayerLoadingTopBar(
                 decoderMode = playerState.decoderMode,
                 onBack = exitPlayer,
@@ -430,9 +442,9 @@ fun PlayerScreen(
             )
         }
 
-        // 5. Modular interactive overlay controls (hidden inside PiP mini window)
+        // 5. Modular interactive overlay controls (hidden when locked or in PiP)
         AnimatedVisibility(
-            visible = !isInPipMode && controlsVisible && errorState == null && !trackSheetVisible,
+            visible = !isInPipMode && !isLocked && controlsVisible && errorState == null && !anySheetOpen,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -445,21 +457,45 @@ fun PlayerScreen(
                 isBuffering = playerState.isBuffering,
                 isLoading = playerState.status is PlayerStatus.Loading,
                 decoderMode = playerState.decoderMode,
+                playbackSpeed = playerState.playbackSpeed,
+                videoScaleMode = playerState.videoScaleMode,
                 hasActiveSubtitle = playerState.selectedSubtitleTrackId != null,
+                moreMenuExpanded = moreMenuExpanded,
                 seekStepSeconds = seekStepSeconds,
                 displayedPositionSeconds = displayedPosition,
-                durationSeconds = playerState.durationSeconds,
+                durationSeconds = safeDurationSeconds,
                 displayedProgress = displayedProgress,
                 bufferedProgress = playerState.bufferedProgress,
                 onBack = exitPlayer,
+                onEnterPip = enterPipMode,
+                onToggleOrientation = toggleOrientation,
+                onLockScreen = {
+                    moreMenuExpanded = false
+                    controlsVisible = false
+                    isLocked = true
+                    unlockButtonVisible = true
+                },
+                onMoreMenuExpandedChange = { moreMenuExpanded = it },
                 onToggleDecoder = {
                     toggleDecoder()
                     controlsVisible = true
                 },
-                onEnterPip = enterPipMode,
+                onCycleScaleMode = {
+                    viewModel.cycleVideoScaleMode()
+                    controlsVisible = true
+                },
+                onCyclePlaybackSpeed = {
+                    viewModel.setPlaybackSpeed(nextPlaybackSpeed(playerState.playbackSpeed))
+                    controlsVisible = true
+                },
                 onOpenTracks = {
+                    moreMenuExpanded = false
                     viewModel.refreshTracks()
                     trackSheetVisible = true
+                },
+                onOpenPlaylist = {
+                    moreMenuExpanded = false
+                    playlistSheetVisible = true
                 },
                 onSeekBy = { delta ->
                     viewModel.seekBy(delta)
@@ -471,33 +507,46 @@ fun PlayerScreen(
                 },
                 onScrubChange = { fraction ->
                     isScrubbing = true
-                    scrubProgress = fraction
+                    scrubProgress = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
                 },
                 onScrubFinished = {
-                    if (playerState.durationSeconds > 0.0) {
-                        viewModel.seekTo(scrubProgress * playerState.durationSeconds)
+                    if (safeDurationSeconds > 0.0) {
+                        viewModel.seekTo(scrubProgress * safeDurationSeconds)
                     }
                     isScrubbing = false
                 },
             )
         }
 
-        // 6. Hold-to-Speed (2.0x) top-center pill indicator
+        // 6. Single small unlock button shown when screen lock is active
         AnimatedVisibility(
-            visible = !isInPipMode && isSpeedBoosted,
-            enter = fadeIn() + scaleIn(initialScale = 0.9f),
-            exit = fadeOut() + scaleOut(targetScale = 0.9f),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .displayCutoutPadding()
-                .padding(top = spacing.lg),
+            visible = !isInPipMode && isLocked && unlockButtonVisible && errorState == null,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier.align(Alignment.TopEnd),
         ) {
-            SpeedBoostPill()
+            PlayerUnlockButton(
+                onUnlock = {
+                    isLocked = false
+                    unlockButtonVisible = false
+                    controlsVisible = true
+                },
+            )
         }
 
-        // 7. Audio & Subtitle Track Picker Overlay
+        // 7. Brief center Play/Pause feedback badge for double-tap gesture
+        AnimatedVisibility(
+            visible = !isInPipMode && !isLocked && doubleTapFeedbackVisible && errorState == null,
+            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+            exit = fadeOut() + scaleOut(targetScale = 1.05f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            DoubleTapFeedbackBadge(isPlaying = doubleTapFeedbackPlaying)
+        }
+
+        // 8. Audio & Subtitle Track Picker Overlay
         TrackPickerOverlay(
-            visible = !isInPipMode && trackSheetVisible,
+            visible = !isInPipMode && !isLocked && trackSheetVisible,
             audioTracks = playerState.audioTracks,
             subtitleTracks = playerState.subtitleTracks,
             selectedAudioTrackId = playerState.selectedAudioTrackId,
@@ -506,6 +555,29 @@ fun PlayerScreen(
             onSelectSubtitleTrack = { id -> viewModel.selectSubtitleTrack(id) },
             onDismiss = { trackSheetVisible = false },
         )
+
+        // 9. Folder / IPTV Playlist Picker Overlay
+        PlaylistPickerOverlay(
+            visible = !isInPipMode && !isLocked && playlistSheetVisible,
+            queueTitle = queueTitle,
+            isStream = isStream,
+            items = queueItems,
+            currentMediaUri = mediaUri,
+            onSelectItem = { item ->
+                onSelectQueueItem(item)
+                playlistSheetVisible = false
+            },
+            onDismiss = { playlistSheetVisible = false },
+        )
+    }
+}
+
+private fun nextPlaybackSpeed(current: Double): Double {
+    val currentIndex = PLAYBACK_SPEED_STEPS.indexOfFirst { abs(it - current) < 0.05 }
+    return if (currentIndex == -1) {
+        NORMAL_SPEED
+    } else {
+        PLAYBACK_SPEED_STEPS[(currentIndex + 1) % PLAYBACK_SPEED_STEPS.size]
     }
 }
 

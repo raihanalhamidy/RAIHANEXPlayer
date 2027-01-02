@@ -41,7 +41,7 @@ fun FolderRowItem(
     trailingCount: String? = null,
     icon: ImageVector = Icons.Rounded.Folder,
     selected: Boolean = false,
-    showChevron: Boolean = true,
+    showChevron: Boolean = false,
     trailingContent: @Composable (RowScope.() -> Unit)? = null,
     testTag: String? = null,
 ) {
@@ -96,7 +96,7 @@ fun FolderRowItem(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (selected) colors.textSecondary else colors.textTertiary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
