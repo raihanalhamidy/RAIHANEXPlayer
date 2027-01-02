@@ -1,7 +1,6 @@
 package com.example.feature.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,11 +24,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,28 +40,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.data.AppSettings
 import com.example.core.data.DecoderMode
 import com.example.core.data.SubtitleBackgroundColor
 import com.example.core.theme.JetBrainsMonoFamily
+import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 import com.example.core.theme.ThemePreset
 import com.example.core.theme.ThemePresets
 import com.example.core.theme.raihanexTextFieldColors
-import com.example.feature.local.RaihanexTopBar
+import com.example.core.ui.AppSectionHeader
+import com.example.core.ui.AppTopBar
 
 @Composable
 fun SettingsScreen(
@@ -79,13 +78,14 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onReturnToLocal)
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
 
     Scaffold(
         containerColor = colors.background,
         topBar = {
-            RaihanexTopBar(
+            AppTopBar(
                 title = stringResource(R.string.placeholder_settings_title),
-                subtitle = stringResource(R.string.settings_subtitle),
                 onOpenMenu = onOpenMenu,
             )
         },
@@ -99,36 +99,34 @@ fun SettingsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp)
+                    .widthIn(max = sizes.settingsMaxWidth)
                     .navigationBarsPadding(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(vertical = spacing.sm),
             ) {
-                // 1. Theme Preset section
-                item(key = "theme_section") {
-                    ThemePresetSection(
-                        activePresetId = settings.themePresetId,
-                        onSelectPreset = onSelectThemePreset,
-                    )
+                item(key = "category_player") {
+                    AppSectionHeader(title = stringResource(R.string.settings_category_player))
                 }
 
-                // 2. Seek Step Duration section
                 item(key = "seek_step_section") {
                     SeekStepSection(
                         currentSeconds = settings.seekStepSeconds,
                         onSelectSeconds = onSelectSeekStep,
                     )
+                    SectionDivider()
                 }
 
-                // 3. Default Video Decoder Mode section
                 item(key = "decoder_section") {
                     DecoderModeSection(
                         currentMode = settings.decoderMode,
                         onSelectMode = onSelectDecoderMode,
                     )
+                    SectionDivider()
                 }
 
-                // 4. Subtitle Background Customization section
+                item(key = "category_subtitle") {
+                    AppSectionHeader(title = stringResource(R.string.settings_category_subtitle))
+                }
+
                 item(key = "subtitle_style_section") {
                     SubtitleStyleSection(
                         subtitleStyle = settings.subtitleStyle,
@@ -136,10 +134,22 @@ fun SettingsScreen(
                         onOpacityChange = onSetSubtitleBackgroundOpacity,
                         onAssOverrideChange = onSetSubtitleAssOverride,
                     )
+                    SectionDivider()
+                }
+
+                item(key = "category_other") {
+                    AppSectionHeader(title = stringResource(R.string.settings_category_other))
+                }
+
+                item(key = "theme_section") {
+                    ThemePresetSection(
+                        activePreset = settings.themePreset,
+                        onSelectPreset = onSelectThemePreset,
+                    )
                 }
 
                 item(key = "settings_bottom_spacer") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(spacing.xl))
                 }
             }
         }
@@ -147,116 +157,103 @@ fun SettingsScreen(
 }
 
 @Composable
-internal fun SettingsSectionCard(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    content: @Composable () -> Unit,
+internal fun SettingLabelValueRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
 ) {
     val colors = RaihanexTheme.colors
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineSubtle),
-        modifier = Modifier.fillMaxWidth(),
+    val spacing = RaihanexTheme.spacing
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = spacing.screenHorizontal,
+                vertical = spacing.xs,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(colors.primaryMuted),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-            content()
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.primary,
+        )
     }
+}
+
+@Composable
+private fun SectionDivider() {
+    val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+
+    HorizontalDivider(
+        thickness = sizes.hairline,
+        color = colors.outlineSubtle,
+        modifier = Modifier.padding(vertical = spacing.md),
+    )
 }
 
 @Composable
 private fun ThemePresetSection(
-    activePresetId: String,
+    activePreset: ThemePreset,
     onSelectPreset: (ThemePreset) -> Unit,
 ) {
     val colors = RaihanexTheme.colors
-    SettingsSectionCard(
-        icon = Icons.Rounded.Palette,
-        title = stringResource(R.string.settings_theme_title),
-        description = stringResource(R.string.settings_theme_desc),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemePresets.all.forEach { preset ->
-                val selected = preset.id == activePresetId
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) colors.primaryMuted else colors.surfaceElevated,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) colors.primary else colors.outlineSubtle,
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingLabelValueRow(
+            label = stringResource(R.string.settings_theme_title),
+            value = activePreset.displayName,
+        )
+        Spacer(modifier = Modifier.height(spacing.xs))
+        ThemePresets.all.forEach { preset ->
+            val selected = preset.id == activePreset.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = sizes.settingOptionMinHeight)
+                    .background(if (selected) colors.primaryMuted else RaihanexOverlayColors.transparent)
+                    .clickable { onSelectPreset(preset) }
+                    .testTag("settings_theme_${preset.id}")
+                    .padding(
+                        horizontal = spacing.screenHorizontal,
+                        vertical = spacing.md,
                     ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.md),
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectPreset(preset) }
-                        .testTag("settings_theme_${preset.id}"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(preset.tokens.background)
-                                .padding(4.dp)
-                                .clip(CircleShape)
-                                .background(preset.tokens.primary),
-                        )
-                        Text(
-                            text = preset.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = stringResource(R.string.settings_theme_active),
-                                tint = colors.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                        .size(sizes.colorSwatchSize)
+                        .clip(CircleShape)
+                        .background(preset.tokens.background)
+                        .padding(sizes.colorSwatchInnerPadding)
+                        .clip(CircleShape)
+                        .background(preset.tokens.primary),
+                )
+                Text(
+                    text = preset.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(R.string.settings_theme_active),
+                        tint = colors.primary,
+                        modifier = Modifier.size(sizes.iconSm),
+                    )
                 }
             }
         }
@@ -269,19 +266,28 @@ private fun SeekStepSection(
     onSelectSeconds: (Int) -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
     val focusManager = LocalFocusManager.current
-    var customInput by remember { mutableStateOf(currentSeconds.toString()) }
-    var showError by remember { mutableStateOf(false) }
 
+    var customInput by rememberSaveable { mutableStateOf(currentSeconds.toString()) }
+    var showError by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
+
+    // Keep text field synced with DataStore updates without clobbering active typing
     LaunchedEffect(currentSeconds) {
-        customInput = currentSeconds.toString()
-        showError = false
+        if (!isInputFocused) {
+            customInput = currentSeconds.toString()
+            showError = false
+        }
     }
 
     val applyCustomValue = {
         val parsed = customInput.trim().toIntOrNull()
         if (parsed != null && parsed in AppSettings.MIN_SEEK_STEP_SECONDS..AppSettings.MAX_SEEK_STEP_SECONDS) {
             showError = false
+            customInput = parsed.toString()
             onSelectSeconds(parsed)
             focusManager.clearFocus()
         } else {
@@ -289,30 +295,32 @@ private fun SeekStepSection(
         }
     }
 
-    SettingsSectionCard(
-        icon = Icons.Rounded.FastForward,
-        title = stringResource(R.string.settings_seek_title),
-        description = stringResource(R.string.settings_seek_desc),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingLabelValueRow(
+            label = stringResource(R.string.settings_seek_title),
+            value = stringResource(R.string.settings_seek_value_format, currentSeconds),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.screenHorizontal, vertical = spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(spacing.md),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
             ) {
                 AppSettings.SEEK_STEP_PRESETS.forEach { presetSeconds ->
                     val selected = currentSeconds == presetSeconds
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(radii.md),
                         color = if (selected) colors.primary else colors.surfaceElevated,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) colors.primary else colors.outlineSubtle,
-                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(sizes.buttonHeight)
+                            .clip(RoundedCornerShape(radii.md))
                             .clickable {
+                                focusManager.clearFocus()
                                 customInput = presetSeconds.toString()
                                 showError = false
                                 onSelectSeconds(presetSeconds)
@@ -321,7 +329,10 @@ private fun SeekStepSection(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "${presetSeconds}s",
+                                text = stringResource(
+                                    R.string.settings_seek_value_format,
+                                    presetSeconds,
+                                ),
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = JetBrainsMonoFamily,
                                 ),
@@ -335,7 +346,7 @@ private fun SeekStepSection(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
             ) {
                 OutlinedTextField(
                     value = customInput,
@@ -368,24 +379,30 @@ private fun SeekStepSection(
                     ),
                     keyboardActions = KeyboardActions(onDone = { applyCustomValue() }),
                     colors = raihanexTextFieldColors(
-                        containerColor = Color.Transparent,
+                        containerColor = RaihanexOverlayColors.transparent,
                     ),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(radii.lg),
                     modifier = Modifier
                         .weight(1f)
+                        .onFocusChanged { focusState ->
+                            isInputFocused = focusState.isFocused
+                            if (!focusState.isFocused && !showError) {
+                                customInput = currentSeconds.toString()
+                            }
+                        }
                         .testTag("settings_seek_custom_input"),
                 )
 
                 Button(
                     onClick = applyCustomValue,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(radii.lg),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primary,
                         contentColor = colors.onPrimary,
                     ),
                     modifier = Modifier
-                        .padding(top = 8.dp)
-                        .height(48.dp)
+                        .padding(top = spacing.sm)
+                        .height(sizes.buttonHeight)
                         .testTag("settings_seek_apply_button"),
                 ) {
                     Text(
@@ -404,70 +421,42 @@ private fun DecoderModeSection(
     onSelectMode: (DecoderMode) -> Unit,
 ) {
     val colors = RaihanexTheme.colors
-    SettingsSectionCard(
-        icon = Icons.Rounded.Memory,
-        title = stringResource(R.string.settings_decoder_title),
-        description = stringResource(R.string.settings_decoder_desc),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DecoderMode.entries.forEach { mode ->
-                val selected = mode == currentMode
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) colors.primaryMuted else colors.surfaceElevated,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) colors.primary else colors.outlineSubtle,
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingLabelValueRow(
+            label = stringResource(R.string.settings_decoder_title),
+            value = currentMode.shortBadge,
+        )
+        DecoderMode.entries.forEach { mode ->
+            val selected = mode == currentMode
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = sizes.settingOptionMinHeight)
+                    .clickable { onSelectMode(mode) }
+                    .testTag("settings_decoder_${mode.name.lowercase()}")
+                    .padding(
+                        horizontal = spacing.screenHorizontal,
+                        vertical = spacing.xs,
                     ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectMode(mode) }
-                        .testTag("settings_decoder_${mode.name.lowercase()}"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { onSelectMode(mode) },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = colors.primary,
-                                unselectedColor = colors.textSecondary,
-                            ),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = mode.displayTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary,
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = colors.surfaceHigh,
-                                ) {
-                                    Text(
-                                        text = "hwdec=${mode.mpvValue}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) colors.primary else colors.textTertiary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                    }
-                }
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            ) {
+                RadioButton(
+                    selected = selected,
+                    onClick = { onSelectMode(mode) },
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = colors.primary,
+                        unselectedColor = colors.textSecondary,
+                    ),
+                )
+                Text(
+                    text = mode.displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary,
+                )
             }
         }
     }

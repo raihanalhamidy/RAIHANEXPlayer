@@ -39,7 +39,7 @@ object ThemePresets {
     /** Default RAIHANEX Player palette: Dark #0A0B0E + Crimson #E11D48 */
     val ObsidianCrimson = ThemePreset(
         id = "obsidian_crimson",
-        displayName = "Obsidian Crimson",
+        displayName = "Crimson",
         tokens = RaihanexColorTokens(
             background = Color(0xFF0A0B0E),
             surface = Color(0xFF111319),
@@ -63,7 +63,7 @@ object ThemePresets {
 
     val MidnightCyan = ThemePreset(
         id = "midnight_cyan",
-        displayName = "Midnight Cyan",
+        displayName = "Cyan",
         tokens = RaihanexColorTokens(
             background = Color(0xFF070B10),
             surface = Color(0xFF0F151E),
@@ -87,7 +87,7 @@ object ThemePresets {
 
     val AmberNoir = ThemePreset(
         id = "amber_noir",
-        displayName = "Amber Noir",
+        displayName = "Amber",
         tokens = RaihanexColorTokens(
             background = Color(0xFF0B0A09),
             surface = Color(0xFF141210),

@@ -13,14 +13,14 @@ enum class DecoderMode(
     AUTO_HW(
         mpvValue = "mediacodec-copy",
         shortBadge = "HW+",
-        displayTitle = "Auto (HW+)",
-        description = "Decoder perangkat keras stabil (hwdec=mediacodec-copy) untuk efisiensi baterai.",
+        displayTitle = "Perangkat Keras (HW+)",
+        description = "Hemat baterai dan lancar",
     ),
     SOFTWARE(
         mpvValue = "no",
         shortBadge = "SW",
-        displayTitle = "Software (SW)",
-        description = "Decoder perangkat lunak CPU (hwdec=no) untuk file MKV/codec yang bandel.",
+        displayTitle = "Perangkat Lunak (SW)",
+        description = "Untuk format yang sulit diputar",
     );
 
     companion object {
@@ -50,13 +50,13 @@ enum class SubtitleBackgroundColor(
     ),
     DARK_GRAY(
         storageKey = "dark_gray",
-        displayName = "Abu Gelap",
+        displayName = "Abu",
         rgbHex = "1F2937",
         previewRgbColor = 0xFF1F2937L,
     ),
     NAVY(
         storageKey = "navy",
-        displayName = "Biru Tua",
+        displayName = "Biru",
         rgbHex = "0F172A",
         previewRgbColor = 0xFF0F172AL,
     );

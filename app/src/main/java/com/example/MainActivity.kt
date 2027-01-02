@@ -9,7 +9,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.DrawerValue
@@ -40,7 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -53,18 +50,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.data.AppSettings
 import com.example.core.player.PlayerSessionController
+import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 import com.example.feature.local.LocalVideosScreen
 import com.example.feature.local.LocalVideosViewModel
@@ -189,14 +185,16 @@ private fun RaihanexApp(
                     ModalDrawerSheet(
                         drawerContainerColor = colors.surface,
                         drawerContentColor = colors.textPrimary,
-                        drawerShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                        drawerShape = RoundedCornerShape(
+                            topStart = RaihanexTheme.radii.sheet,
+                            bottomStart = RaihanexTheme.radii.sheet,
+                        ),
                         modifier = Modifier
-                            .width(300.dp)
+                            .width(RaihanexTheme.sizes.drawerWidth)
                             .fillMaxHeight(),
                     ) {
                         RightDrawerContent(
                             currentDestination = currentDestination,
-                            activeDecoderValue = settings.decoderMode.mpvValue,
                             onSelectDestination = { dest ->
                                 currentDestination = dest
                                 closeDrawer()
@@ -280,62 +278,36 @@ private fun RaihanexApp(
 @Composable
 private fun RightDrawerContent(
     currentDestination: DrawerDestination,
-    activeDecoderValue: String,
     onSelectDestination: (DrawerDestination) -> Unit,
     onClose: () -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(
+                horizontal = spacing.drawerHorizontal,
+                vertical = spacing.drawerVertical,
+            ),
     ) {
-        // Drawer Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, bottom = 16.dp),
+                .padding(start = spacing.xs, bottom = spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Text(
+                text = stringResource(R.string.drawer_header_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(colors.primary, colors.primary.copy(alpha = 0.7f)),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = colors.onPrimary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Column {
-                    Text(
-                        text = stringResource(R.string.drawer_header_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.drawer_header_subtitle),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
-                    )
-                }
-            }
+            )
 
             IconButton(
                 onClick = onClose,
@@ -345,19 +317,21 @@ private fun RightDrawerContent(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.menu_close_drawer),
                     tint = colors.textSecondary,
+                    modifier = Modifier.size(sizes.iconMd),
                 )
             }
         }
 
-        HorizontalDivider(color = colors.outlineSubtle)
-        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(
+            thickness = sizes.hairline,
+            color = colors.outlineSubtle,
+        )
+        Spacer(modifier = Modifier.height(spacing.md))
 
-        // Navigation Items
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
             DrawerMenuItem(
                 icon = Icons.Rounded.VideoLibrary,
                 label = stringResource(R.string.nav_local_videos),
-                badge = null,
                 selected = currentDestination == DrawerDestination.LocalVideos,
                 onClick = { onSelectDestination(DrawerDestination.LocalVideos) },
                 testTag = "drawer_item_local_videos",
@@ -365,7 +339,6 @@ private fun RightDrawerContent(
             DrawerMenuItem(
                 icon = Icons.Rounded.LiveTv,
                 label = stringResource(R.string.nav_stream_iptv),
-                badge = null,
                 selected = currentDestination == DrawerDestination.StreamIptv,
                 onClick = { onSelectDestination(DrawerDestination.StreamIptv) },
                 testTag = "drawer_item_stream_iptv",
@@ -373,37 +346,10 @@ private fun RightDrawerContent(
             DrawerMenuItem(
                 icon = Icons.Rounded.Settings,
                 label = stringResource(R.string.nav_settings),
-                badge = null,
                 selected = currentDestination == DrawerDestination.Settings,
                 onClick = { onSelectDestination(DrawerDestination.Settings) },
                 testTag = "drawer_item_settings",
             )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Footer version / engine pill
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = colors.surfaceElevated,
-            border = BorderStroke(1.dp, colors.outlineSubtle),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "libmpv • arm64-v8a",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary,
-                )
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} • hwdec=$activeDecoderValue",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textTertiary,
-                )
-            }
         }
     }
 }
@@ -412,55 +358,47 @@ private fun RightDrawerContent(
 private fun DrawerMenuItem(
     icon: ImageVector,
     label: String,
-    badge: String?,
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
 ) {
     val colors = RaihanexTheme.colors
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) colors.primaryMuted else androidx.compose.ui.graphics.Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)) else null,
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(sizes.drawerItemHeight)
+            .clip(RoundedCornerShape(radii.lg))
+            .background(if (selected) colors.primaryMuted else RaihanexOverlayColors.transparent)
             .clickable(onClick = onClick)
-            .testTag(testTag),
+            .testTag(testTag)
+            .padding(horizontal = spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.md),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) colors.primary else colors.textSecondary,
-                modifier = Modifier.size(22.dp),
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) colors.primary else colors.textSecondary,
+            modifier = Modifier.size(sizes.iconMd),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .width(sizes.activeIndicatorWidth)
+                    .height(sizes.activeIndicatorHeight)
+                    .clip(RoundedCornerShape(radii.pill))
+                    .background(colors.primary),
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (selected) colors.textPrimary else colors.textSecondary,
-                modifier = Modifier.weight(1f),
-            )
-            if (!badge.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = colors.surfaceHigh,
-                ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    )
-                }
-            }
         }
     }
 }

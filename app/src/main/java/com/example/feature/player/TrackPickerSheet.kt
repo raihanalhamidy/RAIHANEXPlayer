@@ -51,9 +51,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.player.MediaTrack
+import com.example.core.player.TrackType
+import com.example.core.theme.RaihanexAlpha
+import com.example.core.theme.RaihanexOverlayColors
 import com.example.core.theme.RaihanexTheme
 
 private enum class TrackSheetTab {
@@ -77,6 +79,9 @@ fun TrackPickerOverlay(
     onDismiss: () -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
     var activeTab by remember { mutableStateOf(TrackSheetTab.SUBTITLE) }
 
     if (visible) {
@@ -84,7 +89,6 @@ fun TrackPickerOverlay(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Dim scrim to dismiss on outside tap
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(),
@@ -94,7 +98,7 @@ fun TrackPickerOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.scrim.copy(alpha = 0.56f))
+                    .background(colors.scrim.copy(alpha = RaihanexAlpha.sheetScrim))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -103,7 +107,6 @@ fun TrackPickerOverlay(
             )
         }
 
-        // Slide-in side panel
         AnimatedVisibility(
             visible = visible,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
@@ -111,11 +114,14 @@ fun TrackPickerOverlay(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             Surface(
-                color = colors.surface.copy(alpha = 0.96f),
-                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                border = BorderStroke(1.dp, colors.outlineSubtle),
+                color = colors.surface.copy(alpha = RaihanexAlpha.sheetSurface),
+                shape = RoundedCornerShape(
+                    topStart = radii.xxl,
+                    bottomStart = radii.xxl,
+                ),
+                border = BorderStroke(sizes.hairline, colors.outlineSubtle),
                 modifier = Modifier
-                    .width(340.dp)
+                    .width(sizes.trackSheetWidth)
                     .fillMaxHeight()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -128,9 +134,11 @@ fun TrackPickerOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .displayCutoutPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(
+                            horizontal = spacing.lg,
+                            vertical = spacing.md,
+                        ),
                 ) {
-                    // Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -149,16 +157,16 @@ fun TrackPickerOverlay(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.action_back),
                                 tint = colors.textSecondary,
+                                modifier = Modifier.size(sizes.iconMd),
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(spacing.sm))
 
-                    // Tabs: Audio | Subtitle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                     ) {
                         TrackTabPill(
                             icon = Icons.Rounded.Audiotrack,
@@ -178,26 +186,31 @@ fun TrackPickerOverlay(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = colors.outlineSubtle)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(spacing.md))
+                    HorizontalDivider(
+                        thickness = sizes.hairline,
+                        color = colors.outlineSubtle,
+                    )
+                    Spacer(modifier = Modifier.height(spacing.sm))
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = spacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(spacing.xs),
                     ) {
                         when (activeTab) {
                             TrackSheetTab.AUDIO -> {
                                 if (audioTracks.isEmpty()) {
                                     item(key = "empty_audio") {
-                                        EmptyTrackMessage(stringResource(R.string.player_tracks_empty_audio))
+                                        EmptyTrackMessage(
+                                            stringResource(R.string.player_tracks_empty_audio),
+                                        )
                                     }
                                 } else {
                                     items(audioTracks, key = { "audio_${it.id}" }) { track ->
                                         TrackRowItem(
-                                            title = track.displayLabel,
-                                            subtitle = track.metadataLabel,
+                                            title = localizedTrackLabel(track),
+                                            subtitle = localizedTrackMetadata(track),
                                             selected = track.id == selectedAudioTrackId,
                                             onClick = {
                                                 onSelectAudioTrack(track.id)
@@ -210,7 +223,6 @@ fun TrackPickerOverlay(
                             }
 
                             TrackSheetTab.SUBTITLE -> {
-                                // Option to turn subtitles OFF
                                 item(key = "subtitle_off") {
                                     TrackRowItem(
                                         title = stringResource(R.string.player_tracks_subtitle_off),
@@ -227,13 +239,15 @@ fun TrackPickerOverlay(
 
                                 if (subtitleTracks.isEmpty()) {
                                     item(key = "empty_sub") {
-                                        EmptyTrackMessage(stringResource(R.string.player_tracks_empty_sub))
+                                        EmptyTrackMessage(
+                                            stringResource(R.string.player_tracks_empty_sub),
+                                        )
                                     }
                                 } else {
                                     items(subtitleTracks, key = { "sub_${it.id}" }) { track ->
                                         TrackRowItem(
-                                            title = track.displayLabel,
-                                            subtitle = track.metadataLabel,
+                                            title = localizedTrackLabel(track),
+                                            subtitle = localizedTrackMetadata(track),
                                             selected = track.id == selectedSubtitleTrackId,
                                             onClick = {
                                                 onSelectSubtitleTrack(track.id)
@@ -262,18 +276,25 @@ private fun TrackTabPill(
     modifier: Modifier = Modifier,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) colors.primaryMuted else colors.surfaceElevated,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineSubtle),
+        shape = RoundedCornerShape(radii.md),
+        color = if (selected) colors.primaryMuted else RaihanexOverlayColors.transparent,
+        border = BorderStroke(
+            sizes.hairline,
+            if (selected) colors.primary.copy(alpha = RaihanexAlpha.activeBorder) else colors.outlineSubtle,
+        ),
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(sizes.minTouchTarget)
+            .clip(RoundedCornerShape(radii.md))
             .clickable(onClick = onClick)
             .testTag(testTag),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -281,9 +302,9 @@ private fun TrackTabPill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) colors.primary else colors.textSecondary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(sizes.iconXs),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(spacing.xs))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -305,60 +326,57 @@ private fun TrackRowItem(
     testTag: String,
 ) {
     val colors = RaihanexTheme.colors
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) colors.primaryMuted else colors.surfaceElevated,
-        border = BorderStroke(
-            1.dp,
-            if (selected) colors.primary else colors.outlineSubtle,
-        ),
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(radii.lg))
+            .background(if (selected) colors.primaryMuted else RaihanexOverlayColors.transparent)
             .clickable(onClick = onClick)
-            .testTag(testTag),
+            .testTag(testTag)
+            .padding(
+                horizontal = spacing.md,
+                vertical = spacing.md,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (selected) colors.primary else colors.textSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (selected) colors.primary else colors.textSecondary,
+                modifier = Modifier.size(sizes.iconSm),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    maxLines = 2,
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textTertiary,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(sizes.iconMd),
+            )
         }
     }
 }
@@ -366,10 +384,12 @@ private fun TrackRowItem(
 @Composable
 private fun EmptyTrackMessage(message: String) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 24.dp, horizontal = 8.dp),
+            .padding(vertical = spacing.xxl, horizontal = spacing.sm),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -378,4 +398,24 @@ private fun EmptyTrackMessage(message: String) {
             color = colors.textSecondary,
         )
     }
+}
+
+@Composable
+private fun localizedTrackLabel(track: MediaTrack): String = when {
+    track.title.isNotBlank() -> track.title
+    track.lang.isNotBlank() -> track.lang.uppercase()
+    track.type == TrackType.AUDIO -> stringResource(R.string.player_track_audio_fallback, track.id)
+    else -> stringResource(R.string.player_track_subtitle_fallback, track.id)
+}
+
+@Composable
+private fun localizedTrackMetadata(track: MediaTrack): String {
+    val externalLabel = stringResource(R.string.player_track_external)
+    val defaultLabel = stringResource(R.string.player_track_default)
+    return buildList {
+        if (track.title.isNotBlank() && track.lang.isNotBlank()) add(track.lang.uppercase())
+        if (track.codec.isNotBlank()) add(track.codec.uppercase())
+        if (track.isExternal) add(externalLabel)
+        if (track.isDefault) add(defaultLabel)
+    }.joinToString(" · ")
 }

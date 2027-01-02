@@ -1,150 +1,128 @@
 <resources>
     <string name="app_name">RAIHANEX Player</string>
-    <string name="brand_title">RAIHANEX</string>
-    <string name="brand_subtitle">PLAYER</string>
 
-    <string name="menu_open_drawer">Buka menu navigasi</string>
-    <string name="menu_close_drawer">Tutup menu navigasi</string>
+    <!-- Navigasi & Sidebar -->
+    <string name="menu_open_drawer">Menu</string>
+    <string name="menu_close_drawer">Tutup</string>
     <string name="drawer_header_title">RAIHANEX Player</string>
-    <string name="drawer_header_subtitle">Tahap 4 • Stream &amp; IPTV</string>
-    <string name="nav_local_videos">Video Lokal</string>
-    <string name="nav_stream_iptv">Stream / IPTV</string>
+    <string name="nav_local_videos">Video</string>
+    <string name="nav_stream_iptv">Stream</string>
     <string name="nav_settings">Pengaturan</string>
 
-    <string name="action_open_video_file">Buka File Video</string>
-    <string name="action_grant_permission">Izinkan Akses Video</string>
-    <string name="action_open_app_settings">Buka Pengaturan</string>
-    <string name="action_refresh">Pindai ulang video</string>
-    <string name="action_all_folders">Semua Folder</string>
+    <!-- Aksi Umum -->
+    <string name="action_open_video_file">Buka</string>
+    <string name="action_choose_video">Pilih Video</string>
+    <string name="action_grant_permission">Izinkan</string>
+    <string name="action_open_app_settings">Pengaturan</string>
+    <string name="action_all_videos">Semua Video</string>
     <string name="action_back">Kembali</string>
     <string name="action_play">Putar</string>
     <string name="action_pause">Jeda</string>
-    <string name="action_retry">Coba Lagi</string>
+    <string name="action_retry">Ulangi</string>
 
-    <string name="local_section_folders">Folder Video</string>
-    <string name="local_section_library">Daftar Video</string>
-    <string name="local_hero_badge">ENGINE LIBMPV • ARM64</string>
-    <string name="local_hero_title">Koleksi Video Lokal</string>
-    <string name="local_hero_subtitle">Pindai folder perangkat atau buka MKV, MP4, AVI, WEBM langsung lewat SAF.</string>
-    <string name="local_scanning">Memindai video lokal…</string>
-    <string name="local_empty_title">Belum ada video ditemukan</string>
-    <string name="local_empty_desc">Simpan file video di perangkat atau tekan tombol \"Buka File Video\" untuk memilih langsung.</string>
-    <string name="local_permission_title">Akses media video diperlukan</string>
-    <string name="local_permission_desc">Izinkan akses video untuk memindai folder secara otomatis, atau gunakan tombol SAF tanpa izin penyimpanan.</string>
+    <!-- Video -->
+    <string name="local_section_folders_minimal">Folder</string>
     <string name="local_video_count_format">%1$d video</string>
-    <string name="local_folder_count_format">%1$d folder</string>
+    <string name="local_scanning">Memuat video…</string>
+    <string name="local_empty_title">Belum ada video</string>
+    <string name="local_permission_title">Izinkan akses video</string>
+    <string name="local_scan_error">Gagal memuat video</string>
 
-    <string name="player_loading">Memuat video…</string>
-    <string name="player_error_title">Gagal memutar video</string>
-    <string name="player_error_default">Format atau URI video tidak dapat dibuka oleh engine libmpv.</string>
-    <string name="player_retry_sw_mode">Coba Mode SW</string>
-    <string name="player_error_load_timeout_local">Video terlalu lama dimuat (timeout 10 detik). File mungkin rusak, tidak didukung, atau decoder HW+ gagal memulai.</string>
-    <string name="player_error_load_timeout_stream">Stream terlalu lama merespons (timeout 20 detik). Periksa koneksi internet, URL stream, atau coba mode SW.</string>
-    <string name="player_error_hwdec_hint">Jika mode HW+ gagal memulai decoding, coba ketuk \"Coba Mode SW\".</string>
-    <string name="player_error_content_unreadable">File video tidak dapat diakses (izin akses kedaluwarsa atau file sudah dipindahkan).</string>
-    <string name="player_toggle_controls">Tampilkan atau sembunyikan kontrol pemutar</string>
-    <string name="player_seekbar_label">Posisi pemutaran video</string>
-
-    <string name="placeholder_settings_title">Pengaturan</string>
-
-    <!-- Tahap 2: Pengaturan -->
-    <string name="settings_subtitle">PREFERENSI PEMUTAR</string>
-    <string name="settings_theme_title">Preset Tema</string>
-    <string name="settings_theme_desc">Pilih kombinasi warna aksen untuk seluruh antarmuka aplikasi.</string>
-    <string name="settings_theme_active">AKTIF</string>
-    <string name="settings_seek_title">Durasi Lompat Maju / Mundur</string>
-    <string name="settings_seek_desc">Atur detik lompatan untuk tombol kontrol cepat di pemutar (1–300 detik).</string>
-    <string name="settings_seek_custom_label">Input kustom (detik)</string>
-    <string name="settings_seek_apply">Terapkan</string>
-    <string name="settings_seek_invalid">Masukkan angka antara 1 sampai 300 detik.</string>
-    <string name="settings_decoder_title">Mode Decoder Video Default</string>
-    <string name="settings_decoder_desc">Gunakan Auto (HW+) untuk efisiensi daya atau Software (SW) untuk file MKV/codec yang sulit didekode.</string>
-
-    <!-- Tahap 2: Kontrol Pemutar -->
+    <!-- Pemutar -->
+    <string name="player_loading">Memuat…</string>
+    <string name="player_error_title">Gagal memuat video</string>
+    <string name="player_error_default">Format video tidak didukung</string>
+    <string name="player_error_load_failed">Gagal memuat video</string>
+    <string name="player_error_unsupported_device">Pemutar tidak didukung di perangkat ini</string>
+    <string name="player_error_permission_denied">Akses file ditolak</string>
+    <string name="player_error_unsupported_address">Alamat tidak didukung</string>
+    <string name="player_error_timeout">Koneksi terlalu lama</string>
+    <string name="player_error_file_open">File tidak dapat dibuka</string>
+    <string name="player_error_render">Gagal menampilkan video</string>
+    <string name="player_error_try_sw_hint">Coba ganti ke mode SW</string>
+    <string name="player_retry_sw_mode">Mode SW</string>
+    <string name="player_seekbar_label">Garis waktu</string>
     <string name="player_tracks_button">Audio &amp; Subtitle</string>
-    <string name="player_tracks_title">Trek Media</string>
+    <string name="player_tracks_title">Audio &amp; Subtitle</string>
     <string name="player_tracks_audio_tab">Audio</string>
     <string name="player_tracks_subtitle_tab">Subtitle</string>
-    <string name="player_tracks_subtitle_off">Nonaktif (Matikan Subtitle)</string>
-    <string name="player_tracks_empty_audio">Tidak ada trek audio terdeteksi.</string>
-    <string name="player_tracks_empty_sub">Tidak ada trek subtitle pada video ini.</string>
-    <string name="player_decoder_toggle_cd">Ganti mode decoder HW atau SW</string>
+    <string name="player_tracks_subtitle_off">Nonaktif</string>
+    <string name="player_tracks_empty_audio">Tidak ada audio</string>
+    <string name="player_tracks_empty_sub">Tidak ada subtitle</string>
+    <string name="player_track_audio_fallback">Audio %1$d</string>
+    <string name="player_track_subtitle_fallback">Subtitle %1$d</string>
+    <string name="player_track_external">Eksternal</string>
+    <string name="player_track_default">Utama</string>
     <string name="player_speed_2x_badge">2.0×</string>
+    <string name="player_seek_backward_label">-%1$d dtk</string>
+    <string name="player_seek_forward_label">+%1$d dtk</string>
     <string name="player_rewind_dynamic_cd">Mundur %1$d detik</string>
     <string name="player_forward_dynamic_cd">Maju %1$d detik</string>
+    <string name="player_pip_cd">Layar Mini</string>
+    <string name="player_pip_unsupported">Layar mini tidak didukung</string>
+    <string name="player_live_badge">LIVE</string>
+    <string name="player_live_buffering">LIVE · Memuat…</string>
 
-    <!-- Tahap 3: Kustomisasi Background Subtitle -->
-    <string name="settings_sub_bg_title">Background Subtitle</string>
-    <string name="settings_sub_bg_desc">Sesuaikan warna latar belakang dan opasitas subtitle (.srt/.vtt) agar lebih mudah dibaca.</string>
-    <string name="settings_sub_bg_preview_text">Contoh tampilan teks subtitle</string>
-    <string name="settings_sub_bg_color_label">Warna Background</string>
-    <string name="settings_sub_bg_opacity_label">Opasitas Background</string>
-    <string name="settings_sub_bg_ass_title">Paksa background pada subtitle ASS/SSA</string>
-    <string name="settings_sub_bg_ass_desc">Nonaktifkan agar typesetting asli fansub tetap utuh (sub-ass-override=no).</string>
+    <!-- Pengaturan -->
+    <string name="placeholder_settings_title">Pengaturan</string>
+    <string name="settings_category_player">Pemutar</string>
+    <string name="settings_category_subtitle">Subtitle</string>
+    <string name="settings_category_other">Tampilan</string>
+    <string name="settings_theme_title">Tema</string>
+    <string name="settings_theme_active">Aktif</string>
+    <string name="settings_seek_title">Durasi Lompat</string>
+    <string name="settings_seek_value_format">%1$d dtk</string>
+    <string name="settings_seek_custom_label">Detik lain</string>
+    <string name="settings_seek_apply">Simpan</string>
+    <string name="settings_seek_invalid">Isi 1–300 detik</string>
+    <string name="settings_decoder_title">Decoder</string>
+    <string name="settings_sub_bg_title">Latar Subtitle</string>
+    <string name="settings_sub_bg_preview_text">Contoh subtitle</string>
+    <string name="settings_sub_bg_opacity_label">Opasitas</string>
+    <string name="settings_sub_bg_ass_title">Timpa Gaya Subtitle</string>
 
-    <!-- Picture-in-Picture (Layar Mini) -->
-    <string name="player_pip_cd">Masuk Picture-in-Picture (Layar Mini)</string>
-    <string name="player_pip_unsupported">Perangkat ini tidak mendukung mode Picture-in-Picture.</string>
-
-    <!-- Tahap 4: Stream / IPTV & M3U -->
-    <string name="stream_top_subtitle">HLS • M3U • IPTV</string>
-    <string name="stream_hero_badge">STREAMING • LIBMPV</string>
-    <string name="stream_hero_title">Stream &amp; Playlist IPTV</string>
-    <string name="stream_hero_subtitle">Putar URL HLS/TS langsung atau impor daftar channel M3U/M3U8 dari internet maupun file lokal.</string>
-    <string name="stream_action_direct_url">Putar URL</string>
-    <string name="stream_action_import_url">Impor M3U</string>
+    <!-- Stream -->
+    <string name="stream_action_direct_url">URL</string>
+    <string name="stream_action_import_url">Impor</string>
     <string name="stream_action_import_file">File M3U</string>
     <string name="stream_action_cancel">Batal</string>
-    <string name="stream_action_import">Impor</string>
+    <string name="stream_action_import">Tambah</string>
     <string name="stream_action_play_now">Putar</string>
-    <string name="stream_action_reload_playlist">Muat ulang playlist</string>
-    <string name="stream_action_delete_playlist">Hapus playlist</string>
+    <string name="stream_action_delete_playlist">Hapus</string>
     <string name="stream_action_dismiss_error">Tutup</string>
 
-    <string name="stream_direct_dialog_title">Putar dari URL Langsung</string>
-    <string name="stream_direct_dialog_desc">Masukkan alamat siaran HTTP atau HTTPS (.m3u8, .ts, atau stream langsung).</string>
-    <string name="stream_direct_url_label">URL Stream</string>
-    <string name="stream_direct_url_placeholder">https://contoh.com/live/stream.m3u8</string>
-    <string name="stream_direct_title_label">Judul Siaran (Opsional)</string>
-    <string name="stream_direct_title_placeholder">Siaran Langsung</string>
+    <string name="stream_direct_dialog_title">Putar URL</string>
+    <string name="stream_direct_url_label">URL</string>
+    <string name="stream_direct_url_placeholder">https://...m3u8</string>
+    <string name="stream_direct_title_label">Judul</string>
+    <string name="stream_direct_title_placeholder">Contoh: Siaran TV</string>
 
-    <string name="stream_import_dialog_title">Impor Playlist M3U / M3U8</string>
-    <string name="stream_import_dialog_desc">Tambahkan sumber playlist remote HTTP/HTTPS. Ukuran file dibatasi maksimal 10 MB agar aman di memori.</string>
-    <string name="stream_import_name_label">Nama Playlist</string>
-    <string name="stream_import_name_placeholder">TV Nasional</string>
-    <string name="stream_import_url_label">URL Playlist M3U</string>
-    <string name="stream_import_url_placeholder">https://contoh.com/playlist.m3u</string>
+    <string name="stream_import_dialog_title">Tambah Playlist</string>
+    <string name="stream_import_name_label">Nama</string>
+    <string name="stream_import_name_placeholder">Contoh: TV Nasional</string>
+    <string name="stream_import_url_label">URL M3U</string>
+    <string name="stream_import_url_placeholder">https://...m3u</string>
 
-    <string name="stream_section_playlists">Sumber Playlist</string>
-    <string name="stream_section_categories">Kategori</string>
-    <string name="stream_section_channels">Daftar Channel</string>
-    <string name="stream_all_categories">Semua Kategori</string>
-    <string name="stream_search_placeholder">Cari nama channel…</string>
+    <string name="stream_section_playlists">Playlist</string>
+    <string name="stream_section_channels">Channel</string>
+    <string name="stream_all_categories">Semua</string>
+    <string name="stream_search_placeholder">Cari channel…</string>
     <string name="stream_search_clear_cd">Hapus pencarian</string>
     <string name="stream_playlist_source_url">URL</string>
-    <string name="stream_playlist_source_file">Lokal</string>
-    <string name="stream_channel_count_format">%1$d channel</string>
-    <string name="stream_playlist_count_format">%1$d playlist</string>
-    <string name="stream_loading_playlist">Mengunduh &amp; membaca playlist M3U…</string>
-    <string name="stream_empty_playlists_title">Belum ada playlist tersimpan</string>
-    <string name="stream_empty_playlists_desc">Tekan \"Putar URL\" untuk siaran langsung, atau impor daftar channel lewat \"Impor M3U\" / \"File M3U\".</string>
-    <string name="stream_empty_channels_title">Tidak ada channel cocok</string>
-    <string name="stream_empty_channels_desc">Coba pilih kategori lain, ubah kata kunci pencarian, atau muat ulang playlist.</string>
+    <string name="stream_playlist_source_file">File</string>
+    <string name="stream_loading_playlist">Memuat playlist…</string>
+    <string name="stream_empty_playlists_title">Belum ada playlist</string>
+    <string name="stream_empty_channels_title">Tidak ada channel</string>
     <string name="stream_default_channel_group">Umum</string>
-    <string name="stream_default_direct_title">Stream Langsung</string>
-    <string name="stream_default_playlist_name">Playlist M3U</string>
-    <string name="stream_refresh_cd">Muat ulang playlist aktif</string>
+    <string name="stream_default_direct_title">Siaran</string>
+    <string name="stream_default_playlist_name">Playlist</string>
 
-    <string name="stream_error_invalid_url">URL tidak valid. Gunakan skema http:// atau https:// dengan alamat host yang benar.</string>
-    <string name="stream_error_empty_name">Masukkan nama playlist terlebih dahulu.</string>
-    <string name="stream_error_too_large">Ukuran playlist melebihi batas maksimal 10 MB.</string>
-    <string name="stream_error_empty_playlist">Playlist tidak berisi URL channel HTTP/HTTPS yang valid.</string>
-    <string name="stream_error_http_format">Server mengembalikan kode error HTTP %1$d.</string>
-    <string name="stream_error_network">Gagal mengunduh playlist. Periksa koneksi internet atau alamat URL.</string>
-    <string name="stream_error_file_read">Gagal membaca file M3U lokal. Pastikan file masih tersedia dan izin akses valid.</string>
-    <string name="stream_error_timeout">Waktu koneksi habis saat mengunduh playlist.</string>
-
-    <string name="player_live_badge">LIVE</string>
-    <string name="player_live_status">Siaran langsung</string>
-    <string name="player_live_buffering">Siaran langsung • Buffering…</string>
+    <string name="stream_error_invalid_url">URL tidak valid</string>
+    <string name="stream_error_empty_name">Nama wajib diisi</string>
+    <string name="stream_error_too_large">Ukuran maks. 10 MB</string>
+    <string name="stream_error_empty_playlist">Playlist kosong</string>
+    <string name="stream_error_http_format">Gagal terhubung (%1$d)</string>
+    <string name="stream_error_network">Gagal memuat playlist</string>
+    <string name="stream_error_file_read">File tidak dapat dibuka</string>
+    <string name="stream_error_timeout">Koneksi terlalu lama</string>
 </resources>

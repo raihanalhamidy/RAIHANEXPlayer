@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,7 +53,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -70,6 +70,10 @@ fun DirectStreamUrlDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
     var urlInput by rememberSaveable { mutableStateOf("") }
     var titleInput by rememberSaveable { mutableStateOf("") }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -95,12 +99,6 @@ fun DirectStreamUrlDialog(
         title = stringResource(R.string.stream_direct_dialog_title),
         onDismiss = onDismiss,
         scrollableContent = {
-            Text(
-                text = stringResource(R.string.stream_direct_dialog_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(14.dp))
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = {
@@ -125,12 +123,12 @@ fun DirectStreamUrlDialog(
                     imeAction = ImeAction.Next,
                 ),
                 colors = raihanexTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("direct_stream_url_input"),
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(spacing.sm))
             OutlinedTextField(
                 value = titleInput,
                 onValueChange = { titleInput = it },
@@ -140,7 +138,7 @@ fun DirectStreamUrlDialog(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 colors = raihanexTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("direct_stream_title_input"),
@@ -149,11 +147,11 @@ fun DirectStreamUrlDialog(
         actions = {
             OutlinedButton(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colors.outline),
+                shape = RoundedCornerShape(radii.lg),
+                border = BorderStroke(sizes.hairline, colors.outline),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(sizes.buttonHeight)
                     .testTag("direct_stream_cancel_button"),
             ) {
                 Text(
@@ -163,22 +161,22 @@ fun DirectStreamUrlDialog(
             }
             Button(
                 onClick = submit,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
                     contentColor = colors.onPrimary,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(sizes.buttonHeight)
                     .testTag("direct_stream_play_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(sizes.iconSm),
                 )
-                Spacer(modifier = Modifier.size(6.dp))
+                Spacer(modifier = Modifier.size(spacing.xs))
                 Text(text = stringResource(R.string.stream_action_play_now))
             }
         },
@@ -198,6 +196,10 @@ fun ImportM3uDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
     var nameInput by rememberSaveable { mutableStateOf("") }
     var urlInput by rememberSaveable { mutableStateOf("") }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -228,12 +230,6 @@ fun ImportM3uDialog(
             if (!isLoading) onDismiss()
         },
         scrollableContent = {
-            Text(
-                text = stringResource(R.string.stream_import_dialog_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(14.dp))
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = {
@@ -247,12 +243,12 @@ fun ImportM3uDialog(
                 enabled = !isLoading,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 colors = raihanexTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("import_m3u_name_input"),
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(spacing.sm))
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = {
@@ -280,7 +276,7 @@ fun ImportM3uDialog(
                 ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 colors = raihanexTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("import_m3u_url_input"),
@@ -290,11 +286,11 @@ fun ImportM3uDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 enabled = !isLoading,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colors.outline),
+                shape = RoundedCornerShape(radii.lg),
+                border = BorderStroke(sizes.hairline, colors.outline),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(sizes.buttonHeight)
                     .testTag("import_m3u_cancel_button"),
             ) {
                 Text(
@@ -305,21 +301,21 @@ fun ImportM3uDialog(
             Button(
                 onClick = submit,
                 enabled = !isLoading,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(radii.lg),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
                     contentColor = colors.onPrimary,
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(sizes.buttonHeight)
                     .testTag("import_m3u_submit_button"),
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         color = colors.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
+                        strokeWidth = sizes.progressStroke,
+                        modifier = Modifier.size(sizes.iconSm),
                     )
                 } else {
                     Text(text = stringResource(R.string.stream_action_import))
@@ -335,9 +331,13 @@ private fun KeyboardSafeDialogContainer(
     title: String,
     onDismiss: () -> Unit,
     scrollableContent: @Composable () -> Unit,
-    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+    actions: @Composable RowScope.() -> Unit,
 ) {
     val colors = RaihanexTheme.colors
+    val spacing = RaihanexTheme.spacing
+    val sizes = RaihanexTheme.sizes
+    val radii = RaihanexTheme.radii
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -357,16 +357,19 @@ private fun KeyboardSafeDialogContainer(
                     indication = null,
                     onClick = onDismiss,
                 )
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(
+                    horizontal = spacing.dialogHorizontal,
+                    vertical = spacing.dialogVertical,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(radii.xxl),
                 color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.outline),
+                border = BorderStroke(sizes.hairline, colors.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 500.dp)
+                    .widthIn(max = sizes.dialogMaxWidth)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -374,19 +377,23 @@ private fun KeyboardSafeDialogContainer(
                     ),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header (pinned outside scroll)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                            .padding(
+                                start = spacing.xl,
+                                end = spacing.sm,
+                                top = spacing.md,
+                                bottom = spacing.sm,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             tint = colors.primary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(sizes.iconMd),
                         )
                         Text(
                             text = title,
@@ -399,29 +406,40 @@ private fun KeyboardSafeDialogContainer(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.stream_action_cancel),
                                 tint = colors.textSecondary,
+                                modifier = Modifier.size(sizes.iconMd),
                             )
                         }
                     }
-                    HorizontalDivider(color = colors.outlineSubtle)
+                    HorizontalDivider(
+                        thickness = sizes.hairline,
+                        color = colors.outlineSubtle,
+                    )
 
-                    // Scrollable form fields
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(
+                                horizontal = spacing.xl,
+                                vertical = spacing.lg,
+                            ),
                     ) {
                         scrollableContent()
                     }
 
-                    HorizontalDivider(color = colors.outlineSubtle)
+                    HorizontalDivider(
+                        thickness = sizes.hairline,
+                        color = colors.outlineSubtle,
+                    )
 
-                    // Action buttons pinned strictly OUTSIDE verticalScroll
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(
+                                horizontal = spacing.xl,
+                                vertical = spacing.md,
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.md),
                         content = actions,
                     )
                 }

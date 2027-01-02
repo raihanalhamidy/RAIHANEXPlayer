@@ -22,10 +22,10 @@ private val LocalThemePreset = staticCompositionLocalOf {
 }
 
 val RaihanexShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    small = RoundedCornerShape(RaihanexRadii.md),
+    medium = RoundedCornerShape(RaihanexRadii.lg),
+    large = RoundedCornerShape(RaihanexRadii.xxl),
+    extraLarge = RoundedCornerShape(RaihanexRadii.extraLarge),
 )
 
 private fun RaihanexColorTokens.toMaterialColorScheme(): ColorScheme = darkColorScheme(
@@ -85,6 +85,10 @@ object RaihanexTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalThemePreset.current
+
+    val spacing: RaihanexSpacing = RaihanexSpacing
+    val sizes: RaihanexSizes = RaihanexSizes
+    val radii: RaihanexRadii = RaihanexRadii
 }
 
 /**

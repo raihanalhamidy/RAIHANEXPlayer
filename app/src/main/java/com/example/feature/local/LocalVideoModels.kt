@@ -46,8 +46,15 @@ data class LocalLibraryUiState(
     val allVideos: List<LocalVideoItem> = emptyList(),
     val folders: List<VideoFolder> = emptyList(),
     val selectedFolderId: String? = null,
+    val isShowingAllVideos: Boolean = false,
     val errorMessage: String? = null,
 ) {
+    val isInVideoList: Boolean
+        get() = isShowingAllVideos || selectedFolderId != null
+
+    val selectedFolder: VideoFolder?
+        get() = selectedFolderId?.let { id -> folders.firstOrNull { it.id == id } }
+
     val visibleVideos: List<LocalVideoItem>
         get() = if (selectedFolderId == null) {
             allVideos

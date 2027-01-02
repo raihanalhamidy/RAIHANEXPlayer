@@ -108,7 +108,8 @@ class LocalVideosViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.update {
                     it.copy(
                         isScanning = false,
-                        errorMessage = t.localizedMessage ?: "Gagal memindai video lokal.",
+                        errorMessage = getApplication<Application>()
+                            .getString(com.example.R.string.local_scan_error),
                     )
                 }
             }
@@ -116,7 +117,34 @@ class LocalVideosViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectFolder(folderId: String?) {
-        _uiState.update { it.copy(selectedFolderId = folderId) }
+        _uiState.update {
+            it.copy(
+                selectedFolderId = folderId,
+                isShowingAllVideos = false,
+            )
+        }
+    }
+
+    fun openAllVideos() {
+        _uiState.update {
+            it.copy(
+                selectedFolderId = null,
+                isShowingAllVideos = true,
+            )
+        }
+    }
+
+    fun returnToFolders() {
+        _uiState.update {
+            it.copy(
+                selectedFolderId = null,
+                isShowingAllVideos = false,
+            )
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     suspend fun resolveSafTitle(uri: Uri): String = scanner.resolveSafDisplayName(uri)

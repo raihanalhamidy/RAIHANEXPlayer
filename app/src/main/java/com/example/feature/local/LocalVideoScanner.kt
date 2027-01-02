@@ -117,7 +117,7 @@ class LocalVideoScanner(private val context: Context) {
         val fromCursor = SafUriHelper.resolveDisplayName(context, uri)
         return fromCursor
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: "Video Lokal"
+            ?: context.getString(com.example.R.string.nav_local_videos)
     }
 
     private fun extractExtension(displayName: String, mimeType: String): String {
